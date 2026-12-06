@@ -1222,9 +1222,16 @@ function loop(now) {
     return;
   }
 
-  // Keep active combat & spirit ascent smooth at 60fps; throttle menus/cards to ~8fps and settled overhead orbit to ~15fps
+  // Keep active combat, spirit ascent & pre-card kill animations smooth at 60fps;
+  // only throttle to ~8fps once a menu/card/victory/scroll overlay is actually on screen!
   const isSettledOrbit = combat.finished && (combat.spiritT || 0) >= 1;
-  const idleOverlay = !combat.active || combat.paused;
+  const overlayVisible = Boolean(
+    (menuOverlay && !menuOverlay.classList.contains('hidden')) ||
+    (offerOverlay && !offerOverlay.classList.contains('hidden')) ||
+    (victoryOverlay && !victoryOverlay.classList.contains('hidden')) ||
+    (scrollOverlay && !scrollOverlay.classList.contains('hidden'))
+  );
+  const idleOverlay = (!combat.active || combat.paused) && overlayVisible;
   const minInterval = idleOverlay ? 125 : isSettledOrbit ? 66 : 15.4;
   if (tNow - lastTime < minInterval) return;
 
