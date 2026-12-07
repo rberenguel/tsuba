@@ -298,8 +298,8 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   for (const u of UPGRADE_CATALOG) {
     if (u.slot === 'blade' && u.bladeId === currentBlade) exclude.add(u.id);
   }
-  // Hold Zanshin (2v1 crowd stagger) until duo fights are active or approaching
-  if (!duoMode && waveCleared < 5) {
+  // Unlock Zanshin from Wave 3+ in 1v1 (immediately in 2v1) so Bokken + Zanshin is genuinely buildable before Wave 7 duo fights!
+  if (!duoMode && waveCleared < 3) {
     exclude.add('zanshin');
   }
 
@@ -308,6 +308,14 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   const overloaded = UPGRADE_CATALOG.filter((u) => u.kind === 'overloaded' && u.slot === 'passive');
   const triage = BY_ID.get('bind_wounds');
 
+  // Blade synergy nudge: holding Bokken boosts Zanshin (Musashi); holding Nodachi boosts Swallow Reversal (Kojirō)
+  let synergyCard = null;
+  if (currentBlade === 'bokken' && !exclude.has('zanshin')) {
+    synergyCard = BY_ID.get('zanshin');
+  } else if (currentBlade === 'nodachi' && !exclude.has('swallow_reversal')) {
+    synergyCard = BY_ID.get('swallow_reversal');
+  }
+
   const cards = [];
 
   if (isPreBoss) {
@@ -315,6 +323,10 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
     if (player.maxStamina < 95) {
       cards.push(triage);
       exclude.add(triage.id);
+    }
+    if (synergyCard && cards.length < 2 && Math.random() < 0.50) {
+      cards.push(synergyCard);
+      exclude.add(synergyCard.id);
     }
     const majorPool = [...blades, ...overloaded, ...katas];
     while (cards.length < 2) {
@@ -328,13 +340,20 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
 
   if (isPostBoss) {
     // Reward after felling a Master: strong blade or technique
-    const first = pickRandom([...blades, ...overloaded], exclude) || pickRandom(katas, exclude);
-    if (first) {
-      cards.push(first);
-      exclude.add(first.id);
+    if (synergyCard && Math.random() < 0.55) {
+      cards.push(synergyCard);
+      exclude.add(synergyCard.id);
     }
-    const second = pickRandom([...katas, ...overloaded, ...blades], exclude);
-    if (second) {
+    if (cards.length < 2) {
+      const first = pickRandom([...blades, ...overloaded], exclude) || pickRandom(katas, exclude);
+      if (first) {
+        cards.push(first);
+        exclude.add(first.id);
+      }
+    }
+    while (cards.length < 2) {
+      const second = pickRandom([...katas, ...overloaded, ...blades], exclude);
+      if (!second) break;
       cards.push(second);
       exclude.add(second.id);
     }
@@ -346,6 +365,10 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   if (needsHeal) {
     cards.push(triage);
     exclude.add(triage.id);
+  }
+  if (synergyCard && cards.length < 2 && Math.random() < 0.48) {
+    cards.push(synergyCard);
+    exclude.add(synergyCard.id);
   }
 
   while (cards.length < 2) {

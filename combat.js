@@ -7,7 +7,7 @@ const RONIN_ATTACKS = [
   { name: 'Yoko Left', angle: Math.PI - 0.04, windup: 0.58, strike: 0.21, reach: 2.48, weight: 0.92, isThrust: false },
   { name: 'Shomen', angle: Math.PI * 0.5, windup: 0.61, strike: 0.22, reach: 2.68, weight: 1.28, isThrust: false },
   { name: 'Kiri-age', angle: -Math.PI * 0.28, windup: 0.53, strike: 0.20, reach: 2.42, weight: 0.90, isThrust: false },
-  { name: 'Tsuki', angle: Math.PI * 0.5, windup: 0.49, strike: 0.18, reach: 2.82, weight: 0.98, isThrust: true }
+  { name: 'Tsuki', angle: Math.PI * 0.5, windup: 0.56, strike: 0.20, reach: 2.82, weight: 0.98, isThrust: true, lungeSpeed: 4.3 }
 ];
 
 const YARI_ATTACKS = [
@@ -288,6 +288,8 @@ export class CombatEngine {
     this.paused = false;
     this.endlessMode = false;
     this.victoryTriggered = false;
+    this.victorySnapshot = null;
+    this.breezeEarned = false;
     this.elapsed = 0;
     this.hitStop = 0;
     this.cameraShake = 0;
@@ -299,7 +301,7 @@ export class CombatEngine {
     this.kills = 0;
     this.wave = 1;
     this.waveDef = getWaveDefinition(1);
-    this.stats = { parries: 0, hits: 0 };
+    this.stats = { parries: 0, hits: 0, damageTaken: 0, cardsTaken: 0, usedBindWounds: false };
 
     this.enemies = [];
     this.enemy = null;
@@ -403,6 +405,7 @@ export class CombatEngine {
     const up = getUpgradeById(id);
     const p = this.player;
     if (up) {
+      this.stats.cardsTaken = (this.stats.cardsTaken || 0) + 1;
       if (up.slot === 'blade' && up.bladeId) {
         p.build.blade = up.bladeId;
       } else if (up.slot === 'passive') {
@@ -410,6 +413,7 @@ export class CombatEngine {
           p.build.passives.push(up.id);
         }
       } else if (up.id === 'bind_wounds') {
+        this.stats.usedBindWounds = true;
         p.maxStamina = 100;
         p.fatigue = 0;
         p.stamina = 100;
@@ -900,8 +904,9 @@ export class CombatEngine {
       if (!ca || cand.attackResolved) continue;
       const cd = this._distTo(cand);
       if (cd > ca.reach + 0.85) continue;
+      const minWindupT = ca.isThrust ? 0.36 : 0.45;
       const inWin =
-        (cand.state === 'windup' && cand.stateT >= 0.45) ||
+        (cand.state === 'windup' && cand.stateT >= minWindupT) ||
         (cand.state === 'strike' && cand.stateT <= 0.80);
       if (!inWin) continue;
       e = cand;
@@ -934,11 +939,11 @@ export class CombatEngine {
 
     let cross, oppose, dot;
     if (atk.isThrust) {
-      // Thrust travels into the screen: must beat it cleanly sideways (horizontal/diagonal across center)
-      cross = Math.abs(Math.cos(stroke.angle));
+      // Thrust travels straight along Z into the screen: ANY decisive cross-center swipe beats the point aside!
+      // Horizontal swipes have peak leverage (1.0), diagonal/vertical beats still cleanly deflect (>= 0.76).
+      cross = 0.76 + 0.24 * Math.abs(Math.cos(stroke.angle));
       oppose = 0;
       dot = 0;
-      if (cross < 0.55 && !isCurvedRedirect) return false;
     } else {
       const diff = stroke.angle - atk.angle;
       dot = Math.cos(diff);
@@ -989,9 +994,10 @@ export class CombatEngine {
     const enemyMomentum = effectiveWeight * (e.state === 'strike' ? 1.12 : 0.94);
     const clashRatio = playerMomentum / enemyMomentum;
 
+    const sharpWindupT = atk.isThrust ? 0.56 : 0.66;
     const sharpTiming =
-      (e.state === 'windup' && e.stateT >= 0.66) ||
-      (e.state === 'strike' && e.stateT <= 0.62);
+      (e.state === 'windup' && e.stateT >= sharpWindupT) ||
+      (e.state === 'strike' && e.stateT <= 0.65);
 
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
     if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
@@ -2010,8 +2016,21 @@ export class CombatEngine {
     } else if (remainingAlive.length === 0) {
       // Wave Cleared!
       this.projectiles = [];
+      // Breeze (微風): reached Wave 5 (cleared Wave 4) without taking a single hit!
+      if (this.wave === 4 && (this.stats.damageTaken || 0) === 0) {
+        this.breezeEarned = true;
+      }
       if (this.wave === VICTORY_WAVE && !this.endlessMode) {
         this.victoryTriggered = true;
+        this.victorySnapshot = {
+          blade: p.build?.blade || 'katana',
+          passives: [...(p.build?.passives || [])],
+          duoMode: Boolean(this.duoMode),
+          damageTaken: this.stats.damageTaken || 0,
+          cardsTaken: this.stats.cardsTaken || 0,
+          usedBindWounds: Boolean(this.stats.usedBindWounds),
+          elapsed: this.elapsed || 0
+        };
         this.paused = true;
         this.cb.onWaveClear?.(this.wave, true);
         clearTimeout(this._endTimer);
@@ -2323,6 +2342,7 @@ export class CombatEngine {
       bleed = Math.max(bleed, p.maxStamina);
     }
     p.maxStamina = Math.max(0, p.maxStamina - bleed);
+    this.stats.damageTaken = (this.stats.damageTaken || 0) + bleed;
     p.fatigue = Math.min(p.fatigue || 0, Math.max(0, p.maxStamina - 18));
     p.stamina = Math.max(0, Math.min(this._breathCap(), p.stamina - bleed * 1.1));
     p.staminaRegenDelay = 0.9;

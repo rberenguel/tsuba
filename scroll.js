@@ -856,6 +856,154 @@ function drawHankoSeal(ctx, cx, cy, size, rng) {
   ctx.restore();
 }
 
+// Secret historical Swordmaster collector seals stamped onto exported scrolls!
+export function getVictorySeals(combat) {
+  const snap = combat?.victorySnapshot || (
+    (combat?.victoryTriggered && combat?.player?.hp > 0)
+      ? {
+          blade: combat.player?.build?.blade || 'katana',
+          passives: [...(combat.player?.build?.passives || [])],
+          duoMode: Boolean(combat.duoMode),
+          damageTaken: combat.stats?.damageTaken ?? 1,
+          cardsTaken: combat.stats?.cardsTaken ?? 1,
+          usedBindWounds: Boolean(combat.stats?.usedBindWounds),
+          elapsed: combat.elapsed || 999
+        }
+      : null
+  );
+
+  const seals = [];
+
+  if (snap) {
+    const passives = new Set(snap.passives || []);
+
+    // Miyamoto Musashi (Ganryūjima): Beat Wave 10 with Oak Bokken + Zanshin
+    if (snap.blade === 'bokken' && passives.has('zanshin')) {
+      seals.push({ id: 'musashi', kanji: '武蔵', label: 'MUSASHI', shape: 'oval', color: '#9c2519', inverted: false });
+    }
+    // Cursed Demon Blade: Beat Wave 10 wielding Muramasa
+    if (snap.blade === 'muramasa') {
+      seals.push({ id: 'muramasa', kanji: '妖刀', label: 'MURAMASA', shape: 'cartouche', color: '#7d0e15', inverted: true });
+    }
+    // Sasaki Kojirō: Beat Wave 10 with Nodachi + Swallow Reversal
+    if (snap.blade === 'nodachi' && passives.has('swallow_reversal')) {
+      seals.push({ id: 'kojiro', kanji: '小次郎', label: 'KOJIRŌ', shape: 'tall', color: '#1f3c6b', inverted: false });
+    }
+    // One Cut (Bushido Blade): Beat Wave 10 while carrying One Cut
+    if (passives.has('one_cut')) {
+      seals.push({ id: 'one_cut', kanji: '一太刀', label: 'ONE CUT', shape: 'tall', color: '#9c6a16', inverted: true });
+    }
+    // Unbroken: Beat Wave 10 without ever using Bind Wounds
+    if (!snap.usedBindWounds) {
+      seals.push({ id: 'unbroken', kanji: '不屈', label: 'UNBROKEN', shape: 'circle', color: '#8f5d16', inverted: false });
+    }
+    // Gale: Beat Wave 10 in under 3 minutes
+    if (typeof snap.elapsed === 'number' && snap.elapsed > 0 && snap.elapsed <= 180) {
+      seals.push({ id: 'gale', kanji: '疾風', label: 'GALE', shape: 'oval', color: '#1f5466', inverted: true });
+    }
+    // Purist: Beat Wave 10 with starting Katana and zero cards taken
+    if (snap.blade === 'katana' && passives.size === 0 && snap.cardsTaken === 0) {
+      seals.push({ id: 'purist', kanji: '無銘', label: 'PURIST', shape: 'square', color: '#2b241e', inverted: false });
+    }
+    // 2v1 Master: Beat Wave 10 in 2v1 mode from Wave 1
+    if (snap.duoMode) {
+      seals.push({ id: 'duo_master', kanji: '二対一', label: '2v1', shape: 'tall', color: '#1e5c3d', inverted: false });
+    }
+  }
+
+  // Breeze: Reached Wave 5 without taking a single hit (awarded on Wave 5+ scrolls too!)
+  if (combat?.breezeEarned || ((combat?.wave || 1) >= 5 && (combat?.stats?.damageTaken ?? 1) === 0)) {
+    seals.push({ id: 'breeze', kanji: '微風', label: 'BREEZE', shape: 'circle', color: '#386f66', inverted: false });
+  }
+
+  return seals;
+}
+
+// Hand-carved museum yūin / menkyo collector chop stamped into the upper margins of the Xuan scroll
+function drawCollectorSeal(ctx, seal, cx, cy, rng) {
+  const chars = Array.from(seal.kanji || '');
+  const isThree = chars.length >= 3;
+  const w = seal.shape === 'circle' ? 78 : seal.shape === 'square' ? 74 : seal.shape === 'oval' ? 66 : 62;
+  const h = seal.shape === 'circle' ? 78 : seal.shape === 'square' ? 74 : isThree ? 106 : 92;
+  const tilt = (rng() - 0.5) * 0.08 - 0.02;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+
+  const traceShape = (inset = 0) => {
+    const rw = w - inset * 2;
+    const rh = h - inset * 2;
+    ctx.beginPath();
+    if (seal.shape === 'oval') {
+      ctx.ellipse(0, 0, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
+    } else if (seal.shape === 'circle') {
+      ctx.arc(0, 0, rw * 0.5, 0, Math.PI * 2);
+    } else {
+      ctx.roundRect(-rw * 0.5, -rh * 0.5, rw, rh, seal.shape === 'cartouche' ? 12 : 6);
+    }
+  };
+
+  if (seal.inverted) {
+    // Hakubun (carved white characters on solid crimson/gold seal ink)
+    ctx.fillStyle = seal.color;
+    ctx.globalAlpha = 0.90;
+    traceShape(0);
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+
+    ctx.strokeStyle = 'rgba(244, 236, 218, 0.58)';
+    ctx.lineWidth = 1.4;
+    traceShape(4.5);
+    ctx.stroke();
+  } else {
+    // Shubun (carved colored characters inside double-rimmed seal border)
+    ctx.fillStyle = 'rgba(248, 242, 228, 0.42)';
+    traceShape(0);
+    ctx.fill();
+
+    ctx.strokeStyle = seal.color;
+    ctx.globalAlpha = 0.90;
+    ctx.lineWidth = 3.2;
+    traceShape(0);
+    ctx.stroke();
+
+    ctx.lineWidth = 1.1;
+    traceShape(5.2);
+    ctx.stroke();
+    ctx.globalAlpha = 1.0;
+  }
+
+  // Vertical classical calligraphy kanji stacked inside the seal
+  const fontSize = isThree ? 23 : 28;
+  ctx.font = `700 ${fontSize}px "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = seal.inverted ? '#f4ecda' : seal.color;
+  const stepY = isThree ? 27 : 32;
+  const startY = -((chars.length - 1) * stepY) * 0.5 + 1;
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], 0, startY + i * stepY);
+  }
+
+  // Organic dry-stamp paper tooth specks so the seal sits naturally in the Xuan paper fibers
+  ctx.fillStyle = 'rgba(238, 226, 202, 0.52)';
+  for (let i = 0; i < 28; i++) {
+    const sx = (rng() - 0.5) * (w - 6);
+    const sy = (rng() - 0.5) * (h - 6);
+    ctx.fillRect(sx, sy, 1.4 + rng() * 1.8, 1.2 + rng() * 1.6);
+  }
+
+  // Tiny crisp English honorific subtitle cleanly beneath the stamp
+  ctx.rotate(-tilt * 0.6);
+  ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
+  ctx.fillStyle = seal.color;
+  ctx.globalAlpha = 0.80;
+  ctx.fillText(seal.label, 0, h * 0.5 + 15);
+
+  ctx.restore();
+}
+
 // Crisp minimalist sumi-e ink glyphs paired with kanji on the colophon stats line
 function drawStatGlyph(ctx, kind, cx, cy) {
   ctx.save();
@@ -980,9 +1128,11 @@ export function renderRunScroll(combat, quote = '') {
   // 1. Hand-made Xuan / Washi rice paper base
   drawWashiPaper(ctx, W, H, rng);
 
+  const victorySeals = getVictorySeals(combat);
+  const hasSeals = victorySeals.length > 0;
   const cx = W * 0.5;
-  const cy = 635;
-  const ensoR = 428;
+  const cy = hasSeals ? 682 : 635;
+  const ensoR = hasSeals ? 412 : 428;
   const trace = combat.runTrace || {};
   const arenaR = trace.arenaRadius || 6.9;
   const scale = (ensoR * 0.84) / arenaR;
@@ -1189,6 +1339,17 @@ export function renderRunScroll(combat, quote = '') {
   }
 
   drawHankoSeal(ctx, W - 168, baseY + 46, 134, rng);
+
+  // 8. Secret Swordmaster Collector Seals centered in a balanced top header row above the Ensō
+  if (hasSeals) {
+    const count = victorySeals.length;
+    const spacing = count >= 8 ? 104 : count >= 6 ? 114 : 124;
+    const startX = cx - ((count - 1) * spacing) * 0.5;
+    const sealY = 104;
+    for (let i = 0; i < count; i++) {
+      drawCollectorSeal(ctx, victorySeals[i], startX + i * spacing, sealY, rng);
+    }
+  }
 
   return canvas;
 }

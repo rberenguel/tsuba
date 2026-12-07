@@ -2234,11 +2234,19 @@ export class DuelScene {
       const shakeX = (Math.random() - 0.5) * state.cameraShake * 0.12;
       const shakeY = (Math.random() - 0.5) * state.cameraShake * 0.12;
 
-      const dxLook = e.x - p.x;
-      const dzLook = e.z - p.z;
-      const horizDist = Math.max(0.01, Math.hypot(dxLook, dzLook));
-      let desiredYaw = Math.atan2(dxLook, dzLook);
-      const desiredPitch = Math.atan2(1.32 - 1.56, horizDist);
+      const targetAlive = Boolean(e && e.state !== 'defeated');
+      let desiredYaw = this.cameraInitialized ? this.lookYaw : 0;
+      let desiredPitch = Math.atan2(1.32 - 1.56, 2.6);
+      if (targetAlive) {
+        const dxLook = e.x - p.x;
+        const dzLook = e.z - p.z;
+        const horizDist = Math.max(0.01, Math.hypot(dxLook, dzLook));
+        desiredYaw = Math.atan2(dxLook, dzLook);
+        // Clamp horizontal distance for pitch so close quarters never dip the camera toward the gravel
+        desiredPitch = Math.atan2(1.32 - 1.56, Math.max(1.25, horizDist));
+      } else if (!this.cameraInitialized && e) {
+        desiredYaw = Math.atan2(e.x - p.x, e.z - p.z);
+      }
 
       // Soft dual-framing in 2v1: gently lean toward the second rival, strictly capped to <= 28%
       // of the real horizontal half-FOV so your locked rival NEVER drifts out of sword alignment!
