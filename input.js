@@ -21,12 +21,18 @@ export class DuelInput {
 
     // Live ink swipe trail points for 2D overlay
     this.trail = [];
+    // Desktop mouse cursor position (null on touch/mobile so no cursor reticle ever draws on phones!)
+    this.mousePos = null;
 
     // Footwork pointer state
     this.footId = null;
     this.footOrigin = null;
+    this.footLast = null;
+    this.footHistory = [];
     this.footStartTime = 0;
     this.footMaxDist = 0;
+    this.footDashed = false;
+    this.footLastDashTime = 0;
     this.footVec = { x: 0, y: 0 }; // x: strafe (-1..1), y: forward (-1..1, +1 = charge)
 
     // Keyboard state
@@ -45,12 +51,13 @@ export class DuelInput {
       this._releaseBlade();
       this._releaseFoot();
       this.keys.clear();
+      this.mousePos = null;
     }
   }
 
   _isFootZone(clientY, pointerType) {
     if (pointerType === 'mouse') return false;
-    return clientY >= window.innerHeight * 0.78;
+    return clientY >= window.innerHeight * 0.76;
   }
 
   _bindEvents() {
@@ -60,6 +67,11 @@ export class DuelInput {
     });
 
     this.shell.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') {
+        this.mousePos = { x: e.clientX, y: e.clientY };
+      } else {
+        this.mousePos = null;
+      }
       if (!this.enabled) return;
       if (e.target.closest('button')) return;
       e.preventDefault();
@@ -91,6 +103,11 @@ export class DuelInput {
 
     // Bind move/up/cancel on window so dragging outside the viewport or onto iOS bezels never drops the gesture
     window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse') {
+        this.mousePos = { x: e.clientX, y: e.clientY };
+      } else {
+        this.mousePos = null;
+      }
       if (!this.enabled) return;
       if (this.rightGuardActive && e.pointerType === 'mouse') {
         this._updateGuardFromPos(e.clientX, e.clientY);
@@ -119,8 +136,12 @@ export class DuelInput {
     window.addEventListener('pointercancel', endHandler);
     window.addEventListener('blur', () => {
       this.rightGuardActive = false;
+      this.mousePos = null;
       this._releaseBlade();
       this._releaseFoot();
+    });
+    document.documentElement.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse') this.mousePos = null;
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
@@ -327,10 +348,14 @@ export class DuelInput {
   }
 
   _startFoot(e) {
+    const now = performance.now();
     this.footId = e.pointerId;
     this.footOrigin = { x: e.clientX, y: e.clientY };
-    this.footStartTime = performance.now();
+    this.footLast = { x: e.clientX, y: e.clientY, t: now };
+    this.footHistory = [{ x: e.clientX, y: e.clientY, t: now }];
+    this.footStartTime = now;
     this.footMaxDist = 0;
+    this.footDashed = false;
     this.footVec = { x: 0, y: 0 };
 
     this.stickBase.style.left = `${e.clientX}px`;
@@ -341,9 +366,12 @@ export class DuelInput {
 
   _moveFoot(e) {
     if (!this.footOrigin) return;
+    const now = performance.now();
+    const x = e.clientX;
+    const y = e.clientY;
     const maxR = 46;
-    const dx = e.clientX - this.footOrigin.x;
-    const dy = e.clientY - this.footOrigin.y;
+    const dx = x - this.footOrigin.x;
+    const dy = y - this.footOrigin.y;
     const dist = Math.hypot(dx, dy);
     if (dist > this.footMaxDist) this.footMaxDist = dist;
     const clamped = Math.min(dist, maxR);
@@ -354,19 +382,55 @@ export class DuelInput {
     this.stickKnob.style.transform = `translate(${kx}px, ${ky}px)`;
     this.footVec.x = kx / maxR;      // +1 = circle right
     this.footVec.y = -ky / maxR;     // +1 = charge forward (up on screen)
+
+    // Detect sharp directional flicks MID-DRAG (works both on a fresh flick AND while already holding/walking!)
+    const prev = this.footLast || { x, y, t: now };
+    const stepDist = Math.hypot(x - prev.x, y - prev.y);
+    const dtStep = Math.max(4, now - prev.t);
+    const instSpeed = stepDist / dtStep; // px/ms
+    this.footLast = { x, y, t: now };
+
+    this.footHistory.push({ x, y, t: now });
+    // Keep a rolling 120ms window to measure intentional flick impulse
+    while (this.footHistory.length > 2 && now - this.footHistory[0].t > 120) {
+      this.footHistory.shift();
+    }
+
+    if (now - this.footLastDashTime > 380 && this.footHistory.length >= 2) {
+      const oldest = this.footHistory[0];
+      const bdx = x - oldest.x;
+      const bdy = y - oldest.y;
+      const bDist = Math.hypot(bdx, bdy);
+      const bDt = Math.max(12, now - oldest.t);
+      const bSpeed = bDist / bDt;
+      if (bDist >= 28 && bSpeed >= 0.48 && instSpeed >= 0.56) {
+        const len = Math.max(1, bDist);
+        this.footDashed = true;
+        this.footLastDashTime = now;
+        this.footHistory = [{ x, y, t: now }];
+        this.cb.onDash?.(bdx / len, -bdy / len);
+      }
+    }
   }
 
   _endFoot(e) {
     if (this.footOrigin) {
-      const elapsed = performance.now() - this.footStartTime;
-      const dx = e.clientX - this.footOrigin.x;
-      const dy = e.clientY - this.footOrigin.y;
+      const now = performance.now();
+      const elapsed = now - this.footStartTime;
+      // Use last valid tracked point if iOS pointercancel zeroes out coordinates near the bottom bezel
+      const useLast = e.type === 'pointercancel' && this.footLast;
+      const ex = useLast ? this.footLast.x : e.clientX;
+      const ey = useLast ? this.footLast.y : e.clientY;
+      const dx = ex - this.footOrigin.x;
+      const dy = ey - this.footOrigin.y;
       const dist = Math.hypot(dx, dy);
-      // Quick flick in footwork pad = Charge Lunge / Backstep / Sidestep Dash
-      if (elapsed < 240 && dist > 26) {
+
+      // Forgiving release flick (catches fast thumb flicks that finish before mid-drag threshold)
+      if (!this.footDashed && elapsed < 340 && dist >= 20) {
         const len = Math.max(1, dist);
+        this.footLastDashTime = now;
         this.cb.onDash?.(dx / len, -dy / len);
-      } else if (elapsed < 230 && dist <= 18 && this.footMaxDist <= 22) {
+      } else if (!this.footDashed && elapsed < 230 && dist <= 18 && this.footMaxDist <= 22) {
         // Quick tap in footwork pad = Waist-twist Pivot onto the other rival in 2v1!
         this.cb.onPivot?.();
       }
@@ -377,7 +441,10 @@ export class DuelInput {
   _releaseFoot() {
     this.footId = null;
     this.footOrigin = null;
+    this.footLast = null;
+    this.footHistory = [];
     this.footMaxDist = 0;
+    this.footDashed = false;
     this.footVec = { x: 0, y: 0 };
     this.stickBase.classList.add('hidden');
   }

@@ -916,6 +916,11 @@ export function getVictorySeals(combat) {
     seals.push({ id: 'breeze', kanji: '微風', label: 'BREEZE', shape: 'circle', color: '#386f66', inverted: false });
   }
 
+  // Aiuchi (Mutual Strike): Killed an enemy at the exact same moment you fell!
+  if (combat?.aiuchiEarned) {
+    seals.push({ id: 'aiuchi', kanji: '相討', label: 'AIUCHI', shape: 'cartouche', color: '#7a1622', inverted: true });
+  }
+
   return seals;
 }
 

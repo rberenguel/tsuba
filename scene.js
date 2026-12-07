@@ -206,10 +206,17 @@ function disposeObject3D(root) {
       obj.geometry.dispose();
     }
     if (obj.material) {
+      const disposeMat = (m) => {
+        if (m.userData && m.userData.shared) return;
+        if (m.uniforms && m.uniforms.uMaskTex && m.uniforms.uMaskTex.value) {
+          m.uniforms.uMaskTex.value.dispose();
+        }
+        m.dispose();
+      };
       if (Array.isArray(obj.material)) {
-        for (const m of obj.material) m.dispose();
+        for (const m of obj.material) disposeMat(m);
       } else {
-        obj.material.dispose();
+        disposeMat(obj.material);
       }
     }
   });
@@ -489,6 +496,265 @@ export function buildBokken({ isPlayer = false } = {}) {
   return { group, blade, bladeMat: woodMat, glint, tipAnchor, baseAnchor };
 }
 
+// Ethereal Fresnel-rim ghostly samurai hand shader (semitransparent moonlit mist that dissolves upward on death!)
+function createGhostHandMaterial(muramasaTint = false, isSleeve = false) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: isSleeve ? THREE.DoubleSide : THREE.FrontSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uEvaporate: { value: 0 },
+      uIsSleeve: { value: isSleeve ? 1.0 : 0.0 },
+      uColorCore: { value: new THREE.Color(muramasaTint ? 0x7c2a38 : 0x6c96be) },
+      uColorRim: { value: new THREE.Color(muramasaTint ? 0xffb0bc : 0xe4f3ff) },
+      uOpacity: { value: 0.78 }
+    },
+    vertexShader: `
+      uniform float uTime;
+      uniform float uEvaporate;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalPos;
+      varying vec2 vUv;
+
+      void main() {
+        vec3 pos = position;
+        float drift = uEvaporate * uEvaporate;
+        // Subtle living ethereal ripple + upward smoke evaporation drift when slain
+        float wave = sin(pos.y * 18.0 + uTime * 3.1 + pos.x * 12.0) * 0.0022;
+        pos.x += wave + sin(pos.y * 14.0 + uTime * 5.0) * drift * 0.045;
+        pos.z += cos(pos.y * 16.0 - uTime * 2.6) * 0.0020 + cos(pos.x * 20.0 + uTime * 4.2) * drift * 0.045;
+        pos.y += drift * (0.14 + abs(sin(pos.x * 24.0 + pos.z * 24.0)) * 0.12);
+
+        vLocalPos = position;
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uEvaporate;
+      uniform float uIsSleeve;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorRim;
+      uniform float uOpacity;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalPos;
+      varying vec2 vUv;
+
+      void main() {
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        // Strong Fresnel rim so knuckles, fingers & haori cuff read cleanly without blocking vision!
+        float fresnel = pow(1.0 - ndotv, 1.65);
+
+        // Soft organic mist shimmer across the ghostly skin & sleeve
+        float wisp = 0.5 + 0.5 * sin(vLocalPos.y * 26.0 - uTime * 2.8 + sin(vLocalPos.x * 22.0 + vLocalPos.z * 22.0) * 1.8);
+        // Fade the draped kimono sleeve cuff smoothly to invisible mist at its open hem (vUv.y == 0)
+        float sleeveFade = mix(1.0, smoothstep(0.05, 0.72, vUv.y), uIsSleeve);
+
+        // Wispy dissolve erosion ONLY when evaporating on death (1.0 when alive!)
+        float dissolveNoise = 0.5 + 0.5 * sin(vLocalPos.x * 38.0 + uTime * 3.0) * cos(vLocalPos.y * 34.0 - uTime * 4.0) * sin(vLocalPos.z * 38.0 + 1.3);
+        float evapMask = uEvaporate <= 0.001
+          ? 1.0
+          : smoothstep(uEvaporate * 1.15 - 0.15, uEvaporate * 1.15 + 0.18, dissolveNoise * 0.78 + 0.12);
+        float evapFade = (1.0 - uEvaporate) * evapMask;
+
+        float alpha = (0.24 + fresnel * 0.72) * (0.82 + 0.18 * wisp) * sleeveFade * uOpacity * evapFade;
+        if (alpha < 0.012) discard;
+
+        vec3 col = mix(uColorCore, uColorRim, clamp(fresnel * 1.15 + wisp * 0.16 + uEvaporate * 0.35, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+}
+
+// Sculpted single ethereal samurai hand gripping a hilt along Y (+Y=tip, +Z=up, -Z=down, +X=right, -X=left)
+// side = +1 (right hand coming from down-back-right +X,-Y,-Z), side = -1 (left hand coming from down-back-left -X,-Y,-Z)
+function buildSingleGhostHand(mat, sleeveMat, side = 1, includeSleeve = true) {
+  const hand = new THREE.Group();
+
+  // Palm & back-of-hand wrapping naturally around the outer-lower side (+side X, -Z) of the oval tsuka
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), mat);
+  palm.scale.set(0.76, 1.18, 0.92);
+  palm.position.set(side * 0.022, -0.006, -0.012);
+  hand.add(palm);
+
+  // 4 curled fingers arching cleanly OVER the top (+Z) of the hilt from outer side (+side X) to inner side (-side X)
+  const fingerYs = [0.024, 0.005, -0.014, -0.032];
+  const fingerLens = [0.040, 0.043, 0.040, 0.034];
+  const fingerRads = [0.0082, 0.0086, 0.0080, 0.0070];
+  for (let i = 0; i < 4; i++) {
+    const fy = fingerYs[i];
+    const r = fingerRads[i];
+    const len = fingerLens[i];
+    // Knuckle + proximal phalanx curving up & across the top ridge (+Z)
+    const prox = new THREE.Mesh(new THREE.CapsuleGeometry(r, len * 0.54, 4, 8), mat);
+    prox.position.set(side * 0.004, fy, 0.018);
+    prox.rotation.set(0.08, side * -0.18, Math.PI * 0.5 - side * 0.14);
+    hand.add(prox);
+
+    // Curled fingertip wrapping snug down the far inner side (-side X)
+    const dist = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.86, len * 0.46, 4, 8), mat);
+    dist.position.set(side * -0.022, fy - 0.002, 0.002);
+    dist.rotation.set(Math.PI * 0.48, side * 0.12, side * -0.22);
+    hand.add(dist);
+  }
+
+  // Thumb resting firmly along the upper-inner side (+Z) right below the tsuba
+  const thumbBase = new THREE.Mesh(new THREE.CapsuleGeometry(0.0092, 0.022, 4, 8), mat);
+  thumbBase.position.set(side * 0.016, 0.022, -0.020);
+  thumbBase.rotation.set(0.35, 0, side * 0.42);
+  hand.add(thumbBase);
+
+  const thumbTip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0084, 0.022, 4, 8), mat);
+  thumbTip.position.set(side * -0.006, 0.032, -0.014);
+  thumbTip.rotation.set(-0.18, side * 0.25, Math.PI * 0.48 + side * 0.18);
+  hand.add(thumbTip);
+
+  // Wrist & tapered forearm extending naturally DOWN-BACK toward the player's hip/elbow (+side X, -Y, -Z)
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.030, 0.090, 10), sleeveMat);
+  wrist.position.set(side * 0.038, -0.058, -0.034);
+  wrist.rotation.set(-0.42, 0, side * 0.34);
+  hand.add(wrist);
+
+  if (includeSleeve) {
+    // Open draped samurai kimono / haori cuff hanging cleanly down-back along the forearm
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.068, 0.17, 12, 4, true), sleeveMat);
+    cuff.position.set(side * 0.072, -0.145, -0.074);
+    cuff.rotation.set(-0.46, 0, side * 0.38);
+    hand.add(cuff);
+  }
+
+  return hand;
+}
+
+// Shared ethereal Fresnel shader material for leftover fallen enemy weapons (matches player's ghostly hand!)
+let _fallenGhostBladeMat = null;
+let _fallenGhostHiltMat = null;
+
+function createFallenGhostMaterial(isBlade = true) {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uColorCore: { value: new THREE.Color(isBlade ? 0x6288b2 : 0x2c3e58) },
+      uColorRim: { value: new THREE.Color(isBlade ? 0xe0f2ff : 0x9ab8dc) },
+      uOpacity: { value: isBlade ? 0.56 : 0.44 }
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorRim;
+      uniform float uOpacity;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      varying vec3 vLocalPos;
+      void main() {
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndotv, 1.6);
+        float wisp = 0.5 + 0.5 * sin(vLocalPos.y * 14.0 - uTime * 2.2 + vLocalPos.x * 18.0);
+        float alpha = (0.20 + fresnel * 0.76) * (0.82 + 0.18 * wisp) * uOpacity;
+        if (alpha < 0.01) discard;
+        vec3 col = mix(uColorCore, uColorRim, clamp(fresnel * 1.15 + wisp * 0.14, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+  mat.userData.shared = true;
+  return mat;
+}
+
+function applyFallenGhostMaterial(weapon) {
+  if (!_fallenGhostBladeMat) _fallenGhostBladeMat = createFallenGhostMaterial(true);
+  if (!_fallenGhostHiltMat) _fallenGhostHiltMat = createFallenGhostMaterial(false);
+  if (weapon.glint) weapon.glint.visible = false;
+  weapon.group.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const oldMat = obj.material;
+    obj.material = obj === weapon.blade ? _fallenGhostBladeMat : _fallenGhostHiltMat;
+    if (oldMat && !oldMat.userData?.shared) {
+      if (Array.isArray(oldMat)) oldMat.forEach((m) => m.dispose());
+      else oldMat.dispose();
+    }
+  });
+}
+
+// Complete ghost grip assembly mounted directly onto the player's sword hilt (2D + WebXR!)
+function buildGhostSwordHands({ twoHanded = true, side = 1, lowerY = -0.21, muramasaTint = false } = {}) {
+  const group = new THREE.Group();
+  const mat = createGhostHandMaterial(muramasaTint, false);
+  const sleeveMat = createGhostHandMaterial(muramasaTint, true);
+
+  // Primary hand gripping right beneath the tsuba handguard
+  const upperHand = buildSingleGhostHand(mat, sleeveMat, side, true);
+  upperHand.position.set(0, -0.056, 0);
+  group.add(upperHand);
+
+  // Lower off-hand anchored near the pommel for two-handed katana / nodachi / bokken / muramasa
+  if (twoHanded) {
+    const lowerHand = buildSingleGhostHand(mat, sleeveMat, -side, true);
+    lowerHand.position.set(0, lowerY, 0);
+    lowerHand.scale.setScalar(0.94);
+    group.add(lowerHand);
+  }
+
+  // Subtle drifting spirit-mist wisps rising off the ghostly hands (flares upward on death evaporation!)
+  const wispCount = twoHanded ? 18 : 12;
+  const wispPos = new Float32Array(wispCount * 3);
+  const wispData = [];
+  for (let i = 0; i < wispCount; i++) {
+    const baseY = twoHanded && i >= 10 ? lowerY : -0.06;
+    wispData.push({
+      baseY,
+      ang: Math.random() * Math.PI * 2,
+      rad: 0.028 + Math.random() * 0.036,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.65 + Math.random() * 0.85,
+      rise: Math.random()
+    });
+  }
+  const wispGeo = new THREE.BufferGeometry();
+  wispGeo.setAttribute('position', new THREE.BufferAttribute(wispPos, 3));
+  const wispMat = new THREE.PointsMaterial({
+    size: 0.075,
+    map: getSmokePuffTexture(),
+    color: muramasaTint ? 0xeaa2b0 : 0xc6e2ff,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false
+  });
+  const wisps = new THREE.Points(wispGeo, wispMat);
+  wisps.frustumCulled = false;
+  group.add(wisps);
+
+  return { group, mat, sleeveMat, wispGeo, wispMat, wispData, wisps };
+}
+
 const ARCHETYPE_VISUALS = {
   ronin:  { smokeTint: [0.15, 0.17, 0.26], accentColor: 0xd4a44a, wrapColor: 0x20293d },
   yari:   { smokeTint: [0.22, 0.26, 0.32], accentColor: 0xc8d2de, wrapColor: 0x2b241d },
@@ -612,100 +878,632 @@ class SlashRibbon {
   }
 }
 
-class SparkSystem {
-  constructor(scene, maxParticles = 140) {
-    this.max = maxParticles;
-    this.particles = [];
-    const positions = new Float32Array(maxParticles * 3);
-    const colors = new Float32Array(maxParticles * 3);
-    this.geometry = new THREE.BufferGeometry();
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+let _sparkDotTex = null;
+function getSparkDotTexture() {
+  if (_sparkDotTex) return _sparkDotTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  g.addColorStop(0.32, 'rgba(255, 238, 190, 0.85)');
+  g.addColorStop(0.7, 'rgba(255, 160, 70, 0.25)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  _sparkDotTex = new THREE.CanvasTexture(c);
+  return _sparkDotTex;
+}
 
-    const mat = new THREE.PointsMaterial({
-      size: 0.11,
+function createBloodDropMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uViewportH: { value: 900.0 }
+    },
+    vertexShader: `
+      attribute vec3 aVel;
+      attribute float aSize;
+      attribute float aLife;
+      attribute float aSeed;
+      uniform float uViewportH;
+      varying vec2 vDir;
+      varying float vStretch;
+      varying float vLife;
+      varying float vSeed;
+
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+
+        float dist = max(0.30, -mvPos.z);
+        vec3 viewVel = (modelViewMatrix * vec4(aVel, 0.0)).xyz;
+        vec2 vel2d = viewVel.xy;
+        float speed2d = length(vel2d);
+        vDir = speed2d > 0.08 ? (vel2d / speed2d) : vec2(0.0, -1.0);
+        // Fast particles shear into thin, ragged high-speed liquid streaks; slow flecks stay tiny
+        vStretch = clamp(1.0 + speed2d * 0.45, 1.0, 3.8);
+
+        vLife = aLife;
+        vSeed = aSeed;
+
+        // Realistic tiny physical flecks (2mm-18mm) — never giant cartoon marbles
+        float px = aSize * vStretch * projectionMatrix[1][1] * uViewportH * 0.5 / dist;
+        gl_PointSize = clamp(px, 1.4, 22.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vDir;
+      varying float vStretch;
+      varying float vLife;
+      varying float vSeed;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        p.y = -p.y;
+
+        // Rotate into travel direction so high-speed flecks shear naturally along velocity
+        vec2 fwd = vDir;
+        vec2 side = vec2(-fwd.y, fwd.x);
+        float along = dot(p, fwd);
+        float across = dot(p, side);
+
+        // Thin jagged liquid streak / irregular splatter fleck (zero smooth cartoon teardrop)
+        vec2 q = vec2(along * 1.15, across * vStretch * 1.25);
+
+        // High-frequency organic breakup so droplets look like ragged fluid spray / splatter
+        float n1 = vnoise(q * 3.4 + vec2(vSeed * 19.7, vSeed * 7.3));
+        float n2 = vnoise(vec2(along * 6.5, across * 5.0) + vSeed * 41.2);
+        float breakup = (n1 - 0.5) * 0.55 + (n2 - 0.5) * 0.25;
+
+        float dist2 = dot(q, q) + breakup;
+        if (dist2 > 0.88) discard;
+
+        // Dark, gritty arterial crimson (matches ground decals & moonlit sumi-e mood — no plastic specular!)
+        float density = smoothstep(0.88, 0.22, dist2);
+        float shade = fract(vSeed * 13.37);
+        vec3 darkClot = vec3(0.11, 0.004, 0.008);
+        vec3 deepCrimson = vec3(0.38, 0.012, 0.020);
+        // Subtle darker core, slightly richer translucent crimson rim
+        vec3 col = mix(deepCrimson, darkClot, density * 0.58 + shade * 0.25);
+
+        float lifeFade = smoothstep(0.0, 0.28, vLife);
+        float alpha = density * lifeFade * (0.72 + shade * 0.22);
+        if (alpha < 0.03) discard;
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+}
+
+function createBloodMistMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uViewportH: { value: 900.0 },
+      uTime: { value: 0.0 }
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aAge;
+      attribute float aSeed;
+      uniform float uViewportH;
+      varying float vAge;
+      varying float vSeed;
+
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+
+        float dist = max(0.35, -mvPos.z);
+        vAge = aAge;
+        vSeed = aSeed;
+
+        float px = aSize * projectionMatrix[1][1] * uViewportH * 0.5 / dist;
+        gl_PointSize = clamp(px, 6.0, 220.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying float vAge;
+      varying float vSeed;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float rot = vSeed * 6.2831 + vAge * (vSeed > 0.5 ? 0.9 : -0.9);
+        float c = cos(rot), s = sin(rot);
+        vec2 rp = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+
+        float r = length(rp);
+        if (r > 1.0) discard;
+
+        // Fine turbulent aerosol mist (wispy dark arterial vapor, zero solid blobs)
+        vec2 np = rp * 2.8 + vec2(vSeed * 11.7, vSeed * 5.3 - uTime * 0.4);
+        float n = vnoise(np) * 0.58 + vnoise(np * 2.4 + 3.1) * 0.42;
+
+        float radial = pow(max(0.0, 1.0 - r), 2.1);
+        float density = radial * smoothstep(0.26, 0.92, n + radial * 0.32);
+
+        float env = smoothstep(0.0, 0.12, vAge) * pow(max(0.0, 1.0 - vAge), 1.65);
+        float alpha = density * env * 0.28;
+        if (alpha < 0.01) discard;
+
+        // Deep moonlit dark-crimson vapor (never bright pink)
+        vec3 deepCol = vec3(0.14, 0.004, 0.008);
+        vec3 litCol = vec3(0.36, 0.012, 0.020);
+        vec3 col = mix(deepCol, litCol, n * 0.7);
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+}
+
+class SparkSystem {
+  constructor(scene, maxSparks = 140, maxDrops = 1100, maxMist = 90) {
+    this.maxSparks = maxSparks;
+    this.maxDrops = maxDrops;
+    this.maxMist = maxMist;
+    this.sparks = [];
+    this.bloodDrops = [];
+    this.bloodMist = [];
+    this.bloodJets = [];
+    this._time = 0;
+
+    // 1. Velocity-stretched steel spark streaks (razor-thin glowing trails, zero boxy squares!)
+    const linePos = new Float32Array(maxSparks * 6);
+    const lineCol = new Float32Array(maxSparks * 6);
+    this.lineGeo = new THREE.BufferGeometry();
+    this.lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+    this.lineGeo.setAttribute('color', new THREE.BufferAttribute(lineCol, 3));
+    const lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
-    this.points = new THREE.Points(this.geometry, mat);
-    this.points.frustumCulled = false;
-    scene.add(this.points);
+    this.sparkLines = new THREE.LineSegments(this.lineGeo, lineMat);
+    this.sparkLines.frustumCulled = false;
+    scene.add(this.sparkLines);
+
+    // 2. Fine circular hot-ember heads (tiny soft dots, 3.5x smaller than old squares!)
+    const dotPos = new Float32Array(maxSparks * 3);
+    const dotCol = new Float32Array(maxSparks * 3);
+    this.dotGeo = new THREE.BufferGeometry();
+    this.dotGeo.setAttribute('position', new THREE.BufferAttribute(dotPos, 3));
+    this.dotGeo.setAttribute('color', new THREE.BufferAttribute(dotCol, 3));
+    const dotMat = new THREE.PointsMaterial({
+      size: 0.036,
+      map: getSparkDotTexture(),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    this.sparkDots = new THREE.Points(this.dotGeo, dotMat);
+    this.sparkDots.frustumCulled = false;
+    scene.add(this.sparkDots);
+
+    // 3. Soft volumetric crimson blood-mist aerosol clouds (noise-sculpted billowing vapor)
+    this.bloodMistGeo = new THREE.BufferGeometry();
+    this.bloodMistGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxMist * 3), 3));
+    this.bloodMistGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(maxMist), 1));
+    this.bloodMistGeo.setAttribute('aAge', new THREE.BufferAttribute(new Float32Array(maxMist), 1));
+    this.bloodMistGeo.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(maxMist), 1));
+    this.bloodMistMat = createBloodMistMaterial();
+    this.bloodMistPoints = new THREE.Points(this.bloodMistGeo, this.bloodMistMat);
+    this.bloodMistPoints.frustumCulled = false;
+    this.bloodMistPoints.renderOrder = 2;
+    scene.add(this.bloodMistPoints);
+
+    // 4. High-density volumetric wet blood droplets & pressurized splatter (per-drop size, wet specular & velocity teardrop)
+    this.bloodDropGeo = new THREE.BufferGeometry();
+    this.bloodDropGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxDrops * 3), 3));
+    this.bloodDropGeo.setAttribute('aVel', new THREE.BufferAttribute(new Float32Array(maxDrops * 3), 3));
+    this.bloodDropGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(maxDrops), 1));
+    this.bloodDropGeo.setAttribute('aLife', new THREE.BufferAttribute(new Float32Array(maxDrops), 1));
+    this.bloodDropGeo.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(maxDrops), 1));
+    this.bloodDropMat = createBloodDropMaterial();
+    this.bloodDropPoints = new THREE.Points(this.bloodDropGeo, this.bloodDropMat);
+    this.bloodDropPoints.frustumCulled = false;
+    this.bloodDropPoints.renderOrder = 3;
+    scene.add(this.bloodDropPoints);
   }
 
-  burst(origin, count = 34, type = 'parry') {
-    for (let i = 0; i < count; i++) {
-      if (this.particles.length >= this.max) this.particles.shift();
-      const speed = (type === 'parry' ? 4.8 : type === 'blood' ? 3.2 : 2.8) * (0.4 + Math.random() * 0.9);
+  _pushBloodDrop(x, y, z, vx, vy, vz, size, maxLife) {
+    if (this.bloodDrops.length >= this.maxDrops) this.bloodDrops.shift();
+    this.bloodDrops.push({
+      x, y, z, vx, vy, vz,
+      size,
+      life: maxLife,
+      maxLife,
+      seed: Math.random(),
+      splashed: false
+    });
+  }
+
+  _pushBloodMist(x, y, z, vx, vy, vz, startSize, endSize, maxLife) {
+    if (this.bloodMist.length >= this.maxMist) this.bloodMist.shift();
+    this.bloodMist.push({
+      x, y, z, vx, vy, vz,
+      startSize,
+      endSize,
+      age: 0,
+      maxLife,
+      seed: Math.random()
+    });
+  }
+
+  burst(origin, count = 34, type = 'parry', dir = null) {
+    if (type === 'blood') {
+      const hasDir = dir && (Math.abs(dir.x) > 0.01 || Math.abs(dir.z) > 0.01);
+      const baseYaw = hasDir ? Math.atan2(dir.z, dir.x) : Math.random() * Math.PI * 2;
+      const isLethal = count >= 26;
+      const isHeavy = count >= 16;
+
+      // A) Pressurized continuous arterial spray jets (high-velocity fine mist & dark crimson flecks!)
+      const jetCount = isLethal ? 3 : isHeavy ? 2 : 1;
+      for (let j = 0; j < jetCount; j++) {
+        const yawSpread = j === 0 ? (Math.random() - 0.5) * 0.26 : (Math.random() - 0.5) * 1.15;
+        const duration = (isLethal ? 0.20 : isHeavy ? 0.15 : 0.09) * (0.82 + Math.random() * 0.34);
+        this.bloodJets.push({
+          x: origin.x + (Math.random() - 0.5) * 0.07,
+          y: origin.y + (Math.random() - 0.5) * 0.09,
+          z: origin.z + (Math.random() - 0.5) * 0.07,
+          yaw: baseYaw + yawSpread,
+          yawRate: (Math.random() - 0.5) * 2.2,
+          elev: (j === 0 ? 0.28 : 0.12) + Math.random() * 0.48,
+          speed: (isLethal ? 5.2 : isHeavy ? 4.2 : 3.2) * (0.82 + Math.random() * 0.42),
+          rate: isLethal ? 680 : isHeavy ? 500 : 340, // dense fine spray per nozzle
+          age: 0,
+          duration,
+          acc: 0
+        });
+      }
+
+      // B) Violent high-density splatter spray (hundreds of tiny 3mm-18mm ragged dark crimson flecks!)
+      const splashCount = isLethal ? 240 : isHeavy ? 150 : 75;
+      for (let i = 0; i < splashCount; i++) {
+        const isDirectional = i < splashCount * 0.76;
+        const yaw = baseYaw + (Math.random() - 0.5) * (isDirectional ? 1.05 : Math.PI * 2);
+        const elev = isDirectional ? (-0.16 + Math.random() * 0.88) : (-0.30 + Math.random() * 1.20);
+        // Realistic scale: fine arterial mist specks (3-8mm) up to crisp dark splatter flecks (10-18mm)
+        const u = Math.pow(Math.random(), 2.4);
+        const size = 0.0035 + u * (isLethal ? 0.0155 : 0.0125);
+        const speedBase = isDirectional ? (2.4 + Math.random() * 5.2) : (1.2 + Math.random() * 3.0);
+        const speed = speedBase * (1.18 - u * 0.32);
+        const maxLife = 0.30 + Math.random() * 0.42 + u * 0.16;
+        this._pushBloodDrop(
+          origin.x + (Math.random() - 0.5) * 0.12,
+          origin.y + (Math.random() - 0.5) * 0.14,
+          origin.z + (Math.random() - 0.5) * 0.12,
+          Math.cos(yaw) * Math.cos(elev) * speed,
+          Math.sin(elev) * speed + (isDirectional ? 0.85 : 0.40),
+          Math.sin(yaw) * Math.cos(elev) * speed,
+          size,
+          maxLife
+        );
+      }
+
+      // C) Subtle dark-crimson arterial vapor cloud blooming behind the fine spray
+      const mistCount = isLethal ? 18 : isHeavy ? 11 : 5;
+      for (let m = 0; m < mistCount; m++) {
+        const yaw = baseYaw + (Math.random() - 0.5) * 1.5;
+        const elev = -0.08 + Math.random() * 0.65;
+        const speed = 0.9 + Math.random() * 2.4;
+        this._pushBloodMist(
+          origin.x + (Math.random() - 0.5) * 0.14,
+          origin.y + (Math.random() - 0.5) * 0.18,
+          origin.z + (Math.random() - 0.5) * 0.14,
+          Math.cos(yaw) * Math.cos(elev) * speed,
+          Math.sin(elev) * speed + 0.25,
+          Math.sin(yaw) * Math.cos(elev) * speed,
+          0.14 + Math.random() * 0.10,
+          0.38 + Math.random() * (isLethal ? 0.28 : 0.18),
+          0.32 + Math.random() * 0.32
+        );
+      }
+      return;
+    }
+
+    // Fine molten metal sparks (velocity-stretched streaks + tiny round hot embers)
+    const sparkCount = Math.min(56, Math.max(14, Math.round(count * 1.25)));
+    for (let i = 0; i < sparkCount; i++) {
+      if (this.sparks.length >= this.maxSparks) this.sparks.shift();
+      const speed = (type === 'parry' ? 5.6 : 3.4) * (0.38 + Math.random() * 0.92);
       const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.3) * Math.PI;
+      const phi = (Math.random() - 0.25) * Math.PI * 0.88;
       const vx = Math.cos(theta) * Math.cos(phi) * speed;
-      const vy = Math.sin(phi) * speed + (type === 'parry' ? 1.8 : 0.8);
+      const vy = Math.sin(phi) * speed + (type === 'parry' ? 1.9 : 1.0);
       const vz = Math.sin(theta) * Math.cos(phi) * speed;
 
-      let r = 1.0, g = 0.88, b = 0.48;
+      let r = 1.0, g = 0.86, b = 0.44;
       if (type === 'parry') {
         const hot = Math.random();
         r = 1.0;
-        g = 0.72 + hot * 0.28;
-        b = 0.28 + hot * 0.62;
+        g = 0.74 + hot * 0.26;
+        b = 0.30 + hot * 0.66;
       } else if (type === 'block') {
-        r = 1.0; g = 0.65; b = 0.25;
-      } else if (type === 'blood') {
-        r = 0.46; g = 0.015; b = 0.025;
+        r = 1.0; g = 0.64; b = 0.24;
       }
 
-      this.particles.push({
-        x: origin.x + (Math.random() - 0.5) * 0.12,
-        y: origin.y + (Math.random() - 0.5) * 0.12,
-        z: origin.z + (Math.random() - 0.5) * 0.12,
+      const maxLife = 0.22 + Math.random() * 0.30;
+      this.sparks.push({
+        x: origin.x + (Math.random() - 0.5) * 0.06,
+        y: origin.y + (Math.random() - 0.5) * 0.06,
+        z: origin.z + (Math.random() - 0.5) * 0.06,
         vx, vy, vz,
         r, g, b,
-        life: 0.28 + Math.random() * 0.34,
-        maxLife: 0.62
+        life: maxLife,
+        maxLife
       });
     }
   }
 
-  update(dt) {
-    const pos = this.geometry.attributes.position.array;
-    const col = this.geometry.attributes.color.array;
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      if (p.life <= 0) {
-        this.particles.splice(i, 1);
+  update(dt, viewportH = 900) {
+    this._time += dt;
+    this.bloodDropMat.uniforms.uViewportH.value = viewportH;
+    this.bloodMistMat.uniforms.uViewportH.value = viewportH;
+    this.bloodMistMat.uniforms.uTime.value = this._time;
+
+    // 1. Update steel sparks (streaks + tiny round heads, subtle stone bounce!)
+    const linePos = this.lineGeo.attributes.position.array;
+    const lineCol = this.lineGeo.attributes.color.array;
+    const dotPos = this.dotGeo.attributes.position.array;
+    const dotCol = this.dotGeo.attributes.color.array;
+    const drag = Math.pow(0.28, dt);
+
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const s = this.sparks[i];
+      s.life -= dt;
+      if (s.life <= 0) {
+        this.sparks.splice(i, 1);
         continue;
       }
-      p.vy -= 9.5 * dt;
-      p.vx *= 0.97;
-      p.vz *= 0.97;
-      p.x += p.vx * dt;
-      p.y = Math.max(0.04, p.y + p.vy * dt);
-      p.z += p.vz * dt;
-    }
-
-    for (let i = 0; i < this.max; i++) {
-      const idx = i * 3;
-      if (i < this.particles.length) {
-        const p = this.particles[i];
-        const fade = Math.max(0, p.life / p.maxLife);
-        pos[idx] = p.x;
-        pos[idx + 1] = p.y;
-        pos[idx + 2] = p.z;
-        col[idx] = p.r * fade;
-        col[idx + 1] = p.g * fade;
-        col[idx + 2] = p.b * fade;
-      } else {
-        pos[idx] = 0;
-        pos[idx + 1] = -100;
-        pos[idx + 2] = 0;
+      s.vy -= 10.5 * dt;
+      s.vx *= drag;
+      s.vz *= drag;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+      if (s.y < 0.025) {
+        s.y = 0.025;
+        s.vy = Math.abs(s.vy) * 0.38;
+        s.vx *= 0.72;
+        s.vz *= 0.72;
       }
     }
-    this.geometry.attributes.position.needsUpdate = true;
-    this.geometry.attributes.color.needsUpdate = true;
+
+    for (let i = 0; i < this.maxSparks; i++) {
+      const lIdx = i * 6;
+      const dIdx = i * 3;
+      if (i < this.sparks.length) {
+        const s = this.sparks[i];
+        const fade = Math.max(0, s.life / s.maxLife);
+        const trailT = 0.032; // crisp velocity-proportional streak length
+        const tx = s.x - s.vx * trailT;
+        const ty = Math.max(0.02, s.y - s.vy * trailT);
+        const tz = s.z - s.vz * trailT;
+
+        linePos[lIdx] = s.x;
+        linePos[lIdx + 1] = s.y;
+        linePos[lIdx + 2] = s.z;
+        linePos[lIdx + 3] = tx;
+        linePos[lIdx + 4] = ty;
+        linePos[lIdx + 5] = tz;
+
+        lineCol[lIdx] = s.r * fade;
+        lineCol[lIdx + 1] = s.g * fade;
+        lineCol[lIdx + 2] = s.b * fade;
+        lineCol[lIdx + 3] = s.r * fade * 0.35;
+        lineCol[lIdx + 4] = s.g * fade * 0.16;
+        lineCol[lIdx + 5] = s.b * fade * 0.05;
+
+        dotPos[dIdx] = s.x;
+        dotPos[dIdx + 1] = s.y;
+        dotPos[dIdx + 2] = s.z;
+        dotCol[dIdx] = s.r * fade;
+        dotCol[dIdx + 1] = s.g * fade;
+        dotCol[dIdx + 2] = s.b * fade;
+      } else {
+        linePos[lIdx + 1] = -100;
+        linePos[lIdx + 4] = -100;
+        dotPos[dIdx + 1] = -100;
+      }
+    }
+    this.lineGeo.attributes.position.needsUpdate = true;
+    this.lineGeo.attributes.color.needsUpdate = true;
+    this.dotGeo.attributes.position.needsUpdate = true;
+    this.dotGeo.attributes.color.needsUpdate = true;
+
+    // 2. Emit continuous pressurized arterial fluid streams (creates cohesive curving liquid arcs made purely of droplets!)
+    for (let j = this.bloodJets.length - 1; j >= 0; j--) {
+      const jet = this.bloodJets[j];
+      jet.age += dt;
+      if (jet.age >= jet.duration) {
+        this.bloodJets.splice(j, 1);
+        continue;
+      }
+      const pressure = Math.max(0.15, 1.0 - (jet.age / jet.duration) * 0.78);
+      jet.yaw += jet.yawRate * dt;
+      jet.y = Math.max(0.25, jet.y - 0.38 * dt);
+      jet.acc += jet.rate * pressure * dt;
+      const emitN = Math.min(40, Math.floor(jet.acc));
+      jet.acc -= emitN;
+      for (let k = 0; k < emitN; k++) {
+        // Sub-frame jitter so stream reads as continuous high-speed spray rather than beaded pulses
+        const subT = Math.random() * dt;
+        const cone = 0.11 + (1 - pressure) * 0.20;
+        const yw = jet.yaw + (Math.random() - 0.5) * cone;
+        const el = jet.elev * pressure + (Math.random() - 0.5) * cone;
+        const sp = jet.speed * pressure * (0.78 + Math.random() * 0.42);
+        const vx = Math.cos(yw) * Math.cos(el) * sp;
+        const vy = Math.sin(el) * sp + 0.45 * pressure;
+        const vz = Math.sin(yw) * Math.cos(el) * sp;
+        const u = Math.pow(Math.random(), 2.2);
+        const size = 0.004 + u * 0.014;
+        this._pushBloodDrop(
+          jet.x + vx * subT + (Math.random() - 0.5) * 0.025,
+          jet.y + vy * subT + (Math.random() - 0.5) * 0.025,
+          jet.z + vz * subT + (Math.random() - 0.5) * 0.025,
+          vx, vy, vz,
+          size,
+          0.34 + Math.random() * 0.34
+        );
+      }
+    }
+
+    // 3. Update volumetric crimson blood-mist aerosol puffs
+    const mistPos = this.bloodMistGeo.attributes.position.array;
+    const mistSize = this.bloodMistGeo.attributes.aSize.array;
+    const mistAge = this.bloodMistGeo.attributes.aAge.array;
+    const mistSeed = this.bloodMistGeo.attributes.aSeed.array;
+    const mistDrag = Math.pow(0.08, dt);
+
+    for (let i = this.bloodMist.length - 1; i >= 0; i--) {
+      const m = this.bloodMist[i];
+      m.age += dt;
+      if (m.age >= m.maxLife) {
+        this.bloodMist.splice(i, 1);
+        continue;
+      }
+      m.vx *= mistDrag;
+      m.vy = (m.vy - 0.45 * dt) * mistDrag;
+      m.vz *= mistDrag;
+      m.x += m.vx * dt;
+      m.y = Math.max(0.08, m.y + m.vy * dt);
+      m.z += m.vz * dt;
+    }
+
+    for (let i = 0; i < this.maxMist; i++) {
+      const idx = i * 3;
+      if (i < this.bloodMist.length) {
+        const m = this.bloodMist[i];
+        const frac = Math.min(1, m.age / m.maxLife);
+        const expand = 1 - Math.pow(1 - frac, 2.2);
+        mistPos[idx] = m.x;
+        mistPos[idx + 1] = m.y;
+        mistPos[idx + 2] = m.z;
+        mistSize[i] = m.startSize + (m.endSize - m.startSize) * expand;
+        mistAge[i] = frac;
+        mistSeed[i] = m.seed;
+      } else {
+        mistPos[idx + 1] = -100;
+        mistSize[i] = 0;
+        mistAge[i] = 1;
+      }
+    }
+    this.bloodMistGeo.attributes.position.needsUpdate = true;
+    this.bloodMistGeo.attributes.aSize.needsUpdate = true;
+    this.bloodMistGeo.attributes.aAge.needsUpdate = true;
+    this.bloodMistGeo.attributes.aSeed.needsUpdate = true;
+
+    // 4. Update high-density wet blood droplets (size-dependent drag + gravel splash-back!)
+    const dropPos = this.bloodDropGeo.attributes.position.array;
+    const dropVel = this.bloodDropGeo.attributes.aVel.array;
+    const dropSize = this.bloodDropGeo.attributes.aSize.array;
+    const dropLife = this.bloodDropGeo.attributes.aLife.array;
+    const dropSeed = this.bloodDropGeo.attributes.aSeed.array;
+    const fineDrag = Math.pow(0.24, dt);
+    const heavyDrag = Math.pow(0.62, dt);
+
+    for (let i = this.bloodDrops.length - 1; i >= 0; i--) {
+      const b = this.bloodDrops[i];
+      b.life -= dt;
+      const heaviness = Math.min(1, Math.max(0, (b.size - 0.0035) / 0.014));
+      const d = fineDrag + (heavyDrag - fineDrag) * heaviness;
+      b.vy -= (10.0 + heaviness * 2.8) * dt;
+      b.vx *= d;
+      b.vz *= d;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+      if (b.y <= 0.025) {
+        // Heavy fast drops splash tiny micro-droplets back up off the gravel!
+        if (!b.splashed && heaviness > 0.45 && Math.abs(b.vy) > 1.8 && Math.random() < 0.30) {
+          b.splashed = true;
+          b.y = 0.028;
+          const a = Math.random() * Math.PI * 2;
+          const sp = 0.45 + Math.random() * 0.95;
+          b.vx = Math.cos(a) * sp;
+          b.vy = 0.55 + Math.random() * 1.15;
+          b.vz = Math.sin(a) * sp;
+          b.size *= 0.48;
+          b.life = Math.min(b.life, 0.24);
+          continue;
+        }
+        this.bloodDrops.splice(i, 1);
+        continue;
+      }
+      if (b.life <= 0) {
+        this.bloodDrops.splice(i, 1);
+      }
+    }
+
+    for (let i = 0; i < this.maxDrops; i++) {
+      const idx = i * 3;
+      if (i < this.bloodDrops.length) {
+        const b = this.bloodDrops[i];
+        dropPos[idx] = b.x;
+        dropPos[idx + 1] = b.y;
+        dropPos[idx + 2] = b.z;
+        dropVel[idx] = b.vx;
+        dropVel[idx + 1] = b.vy;
+        dropVel[idx + 2] = b.vz;
+        dropSize[i] = b.size;
+        dropLife[i] = Math.max(0, b.life / b.maxLife);
+        dropSeed[i] = b.seed;
+      } else {
+        dropPos[idx + 1] = -100;
+        dropSize[i] = 0;
+        dropLife[i] = 0;
+      }
+    }
+    this.bloodDropGeo.attributes.position.needsUpdate = true;
+    this.bloodDropGeo.attributes.aVel.needsUpdate = true;
+    this.bloodDropGeo.attributes.aSize.needsUpdate = true;
+    this.bloodDropGeo.attributes.aLife.needsUpdate = true;
+    this.bloodDropGeo.attributes.aSeed.needsUpdate = true;
   }
 }
 
@@ -718,10 +1516,10 @@ function getSmokePuffTexture() {
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-  g.addColorStop(0.0, 'rgba(255, 255, 255, 0.88)');
-  g.addColorStop(0.35, 'rgba(220, 226, 240, 0.46)');
-  g.addColorStop(0.7, 'rgba(160, 170, 195, 0.14)');
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)');
+  g.addColorStop(0.38, 'rgba(228, 234, 246, 0.66)');
+  g.addColorStop(0.72, 'rgba(165, 175, 198, 0.24)');
   g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
@@ -729,25 +1527,86 @@ function getSmokePuffTexture() {
   return _smokeTex;
 }
 
-function buildSmokeBody(count = 110, dimmed = false, tint = [0.15, 0.17, 0.26]) {
+function solveArmIK(shoulder, hand, upperLen, foreLen, side, outElbow) {
+  const dx = hand.x - shoulder.x;
+  const dy = hand.y - shoulder.y;
+  const dz = hand.z - shoulder.z;
+  const d = Math.hypot(dx, dy, dz);
+  if (d < 0.001) {
+    outElbow.set(shoulder.x + side * 0.14, shoulder.y - 0.14, shoulder.z - 0.06);
+    return outElbow;
+  }
+
+  // Elastic samurai-smoke reach: if a wide slash or knockback extends beyond rigid reach,
+  // gently stretch upper/forearm lengths so the smoky hand stays locked to the hilt with a natural bend.
+  let L1 = upperLen;
+  let L2 = foreLen;
+  const maxR = L1 + L2 - 0.015;
+  if (d > maxR) {
+    const stretch = (d + 0.025) / (L1 + L2);
+    L1 *= stretch;
+    L2 *= stretch;
+  }
+
+  const ux = dx / d;
+  const uy = dy / d;
+  const uz = dz / d;
+
+  // Law of cosines for exact elbow projection along shoulder -> hand axis
+  const a = Math.max(0.02, Math.min(L1 - 0.01, (L1 * L1 + d * d - L2 * L2) / (2 * d)));
+  const h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+
+  // Kenjutsu pole direction: elbows flare naturally outward (+side X), downward (-Y), slightly back (-Z)
+  let px = side * 0.80;
+  let py = -0.56;
+  let pz = -0.24;
+  // Gram-Schmidt orthogonalize pole against unit direction u
+  const dot = px * ux + py * uy + pz * uz;
+  px -= dot * ux;
+  py -= dot * uy;
+  pz -= dot * uz;
+  let plen = Math.hypot(px, py, pz);
+  if (plen < 0.001) {
+    px = side * 0.7;
+    py = 0;
+    pz = -0.7;
+    const d2 = px * ux + py * uy + pz * uz;
+    px -= d2 * ux;
+    py -= d2 * uy;
+    pz -= d2 * uz;
+    plen = Math.hypot(px, py, pz) || 1;
+  }
+  px /= plen;
+  py /= plen;
+  pz /= plen;
+
+  outElbow.set(
+    shoulder.x + ux * a + px * h,
+    shoulder.y + uy * a + py * h,
+    shoulder.z + uz * a + pz * h
+  );
+  return outElbow;
+}
+
+function buildSmokeBody(count = 168, dimmed = false, tint = [0.15, 0.17, 0.26]) {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const particles = [];
 
-  const armCount = Math.floor(count * 0.34); // ~17% left sleeve/arm, ~17% right sleeve/arm
+  const armCount = Math.floor(count * 0.40); // 20% right arm+grip, 20% left arm+grip, 60% torso/head
   const coreCount = count - armCount;
 
   for (let i = 0; i < count; i++) {
     if (i < coreCount) {
-      // Core torso & drifting crown wisp
+      // Core torso & drifting crown wisp (slightly tighter silhouette so higher density feels ink-solid)
       const hNorm = Math.random(); // 0 = hem, 0.78 = shoulders, 1.0 = crown/head mist
       let baseRadius;
       if (hNorm < 0.42) {
-        baseRadius = 0.30 - hNorm * 0.28; // flared lower hakama mist
+        baseRadius = 0.29 - hNorm * 0.26; // flared lower hakama mist
       } else if (hNorm < 0.80) {
-        baseRadius = 0.18 + Math.sin(((hNorm - 0.42) / 0.38) * Math.PI) * 0.16; // chest/shoulders
+        baseRadius = 0.17 + Math.sin(((hNorm - 0.42) / 0.38) * Math.PI) * 0.15; // chest/shoulders
       } else {
-        baseRadius = 0.14 * (1 - (hNorm - 0.80) / 0.24); // soft head crown
+        baseRadius = 0.135 * (1 - (hNorm - 0.80) / 0.25); // dense head crown
       }
       particles.push({
         kind: 'core',
@@ -755,24 +1614,31 @@ function buildSmokeBody(count = 110, dimmed = false, tint = [0.15, 0.17, 0.26]) 
         angle: Math.random() * Math.PI * 2,
         angSpeed: (0.85 + Math.random() * 1.1) * (Math.random() < 0.5 ? 1 : -1),
         riseSpeed: 0.11 + Math.random() * 0.13,
-        baseRadius: Math.max(0.04, baseRadius) * (0.68 + Math.random() * 0.52),
+        baseRadius: Math.max(0.035, baseRadius) * (0.62 + Math.random() * 0.50),
         phase: Math.random() * Math.PI * 2,
         ox: 0, oy: 0, oz: 0,
         vx: 0, vy: 0, vz: 0,
         crimson: 0
       });
     } else {
-      // Left & right billowing sleeve / arm smoke tendrils extending out from the shoulders
-      const side = (i % 2 === 0) ? 1 : -1;
+      // Left (+1) & right (-1) physics-driven smoke arms, billowing haori sleeves & gripping hands
+      const armIdx = i - coreCount;
+      const side = (armIdx % 2 === 0) ? -1 : 1; // -1 = enemy right arm, +1 = enemy left arm
+      const isGrip = (armIdx % 5 === 0); // ~20% of arm puffs cling tightly to the hilt/hand grip
       particles.push({
         kind: 'arm',
         side,
-        armT: Math.random(), // 0 = shoulder joint, 1 = drifting sleeve/hand tip
-        flowSpeed: 0.22 + Math.random() * 0.20,
+        isGrip,
+        armT: isGrip ? (0.88 + Math.random() * 0.12) : Math.random(), // 0 = shoulder, 0.5 = elbow, 1.0 = gripping hand
+        flowSpeed: isGrip ? 0.04 : (0.18 + Math.random() * 0.18),
         angle: Math.random() * Math.PI * 2,
         angSpeed: (1.2 + Math.random() * 1.2) * side,
-        baseRadius: 0.06 + Math.random() * 0.08,
+        baseRadius: isGrip ? (0.018 + Math.random() * 0.018) : (0.030 + Math.random() * 0.046),
         phase: Math.random() * Math.PI * 2,
+        // Spring-damper physical state so smoke arms & sleeves trail with real momentum during slashes
+        physInit: false,
+        curX: 0, curY: 1.2, curZ: 0,
+        pvx: 0, pvy: 0, pvz: 0,
         ox: 0, oy: 0, oz: 0,
         vx: 0, vy: 0, vz: 0,
         crimson: 0
@@ -785,11 +1651,11 @@ function buildSmokeBody(count = 110, dimmed = false, tint = [0.15, 0.17, 0.26]) 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
   const mat = new THREE.PointsMaterial({
-    size: dimmed ? 0.38 : 0.48,
+    size: dimmed ? 0.20 : 0.24,
     map: getSmokePuffTexture(),
     vertexColors: true,
     transparent: true,
-    opacity: dimmed ? 0.34 : 0.66,
+    opacity: dimmed ? 0.44 : 0.78,
     depthWrite: false
   });
 
@@ -799,11 +1665,17 @@ function buildSmokeBody(count = 110, dimmed = false, tint = [0.15, 0.17, 0.26]) 
   return { points, geo, mat, particles, dimmed, tint };
 }
 
-function updateSmokeBody(smoke, dt, time) {
+function updateSmokeBody(smoke, dt, time, rigPose = null) {
   const pos = smoke.geo.attributes.position.array;
   const col = smoke.geo.attributes.color.array;
   const dim = smoke.dimmed ? 0.68 : 1.0;
   const [tr, tg, tb] = smoke.tint || [0.15, 0.17, 0.26];
+  const simDt = Math.min(dt, 0.045);
+
+  const torsoYaw = rigPose ? rigPose.torsoYaw : 0;
+  const torsoLean = rigPose ? rigPose.torsoLean : 0;
+  const cosTY = Math.cos(torsoYaw);
+  const sinTY = Math.sin(torsoYaw);
 
   for (let i = 0; i < smoke.particles.length; i++) {
     const p = smoke.particles[i];
@@ -827,16 +1699,83 @@ function updateSmokeBody(smoke, dt, time) {
       p.hNorm += p.riseSpeed * dt;
       if (p.hNorm > 1.0) p.hNorm -= 1.0;
       const y = 0.08 + p.hNorm * 1.66;
-      const morph = 1.0 + Math.sin(time * 1.8 + p.phase + p.hNorm * 4.0) * 0.22;
+      const morph = 1.0 + Math.sin(time * 1.8 + p.phase + p.hNorm * 4.0) * 0.20;
       const r = p.baseRadius * morph;
-      const swayX = Math.sin(time * 1.2 + p.hNorm * 2.5) * 0.055;
-      const swayZ = Math.cos(time * 1.1 + p.hNorm * 2.2) * 0.045;
-      px = Math.cos(p.angle) * r + swayX + p.ox;
-      py = y + p.oy;
-      pz = Math.sin(p.angle) * r * 0.72 + swayZ - 0.06 + p.oz;
+      const swayX = Math.sin(time * 1.2 + p.hNorm * 2.5) * 0.048;
+      const swayZ = Math.cos(time * 1.1 + p.hNorm * 2.2) * 0.040;
+      const lx = Math.cos(p.angle) * r + swayX;
+      const lz = Math.sin(p.angle) * r * 0.72 + swayZ - 0.06;
+
+      // Upper torso & shoulders twist and lean naturally into every windup, cut, and parry recoil
+      const upperW = Math.max(0, Math.min(1, (p.hNorm - 0.30) / 0.52));
+      const rx = lx * (1 - upperW) + (lx * cosTY + lz * sinTY) * upperW;
+      const rz = lz * (1 - upperW) + (-lx * sinTY + lz * cosTY) * upperW + torsoLean * upperW * 0.85;
+
+      px = rx + p.ox;
+      py = y - Math.abs(torsoLean) * upperW * 0.12 + p.oy;
+      pz = rz + p.oz;
       edgeFade = Math.sin(p.hNorm * Math.PI);
+    } else if (rigPose) {
+      // Physics-driven human-like smoke arm following 2-bone IK (shoulder -> elbow -> weapon grip)
+      if (!p.isGrip) {
+        p.armT += p.flowSpeed * dt;
+        if (p.armT > 1.0) p.armT -= 1.0;
+      }
+      const t = p.armT;
+      const sh = p.side < 0 ? rigPose.rightShoulder : rigPose.leftShoulder;
+      const el = p.side < 0 ? rigPose.rightElbow : rigPose.leftElbow;
+      const hd = p.side < 0 ? rigPose.rightHand : rigPose.leftHand;
+
+      // Smooth anatomical curve through shoulder (t=0) -> elbow (t=0.5) -> gripping hand (t=1.0)
+      let cx, cy, cz;
+      if (t < 0.5) {
+        const u = t * 2.0;
+        cx = sh.x + (el.x - sh.x) * u;
+        cy = sh.y + (el.y - sh.y) * u;
+        cz = sh.z + (el.z - sh.z) * u;
+      } else {
+        const u = (t - 0.5) * 2.0;
+        cx = el.x + (hd.x - el.x) * u;
+        cy = el.y + (hd.y - el.y) * u;
+        cz = el.z + (hd.z - el.z) * u;
+      }
+
+      // Billowing samurai haori sleeve drape widest near elbow/mid-forearm, tightening smoothly at the gripping hand
+      const sleeveBulge = p.isGrip ? 0.55 : (0.72 + Math.sin(t * Math.PI) * 0.78);
+      const sleeveDrop = p.isGrip ? 0 : (Math.sin(t * Math.PI) * 0.055);
+      const r = p.baseRadius * sleeveBulge;
+      const tx = cx + Math.cos(p.angle) * r;
+      const ty = cy + Math.sin(p.angle) * r - sleeveDrop;
+      const tz = cz + Math.sin(p.angle + 1.2) * r;
+
+      if (!p.physInit) {
+        p.curX = tx;
+        p.curY = ty;
+        p.curZ = tz;
+        p.pvx = p.pvy = p.pvz = 0;
+        p.physInit = true;
+      } else {
+        // High spring stiffness at the gripping hand (stays locked to the sword hilt!),
+        // looser aerodynamic lag along the sleeve/elbow so smoke trails dynamically behind fast slashes!
+        const stiffness = p.isGrip ? 240.0 : (92.0 + t * 88.0);
+        const damping = p.isGrip ? 24.0 : (13.5 + t * 5.0);
+        const ax = (tx - p.curX) * stiffness - p.pvx * damping;
+        const ay = (ty - p.curY) * stiffness - p.pvy * damping;
+        const az = (tz - p.curZ) * stiffness - p.pvz * damping;
+        p.pvx += ax * simDt;
+        p.pvy += ay * simDt;
+        p.pvz += az * simDt;
+        p.curX += p.pvx * simDt;
+        p.curY += p.pvy * simDt;
+        p.curZ += p.pvz * simDt;
+      }
+
+      px = p.curX + p.ox;
+      py = p.curY + p.oy;
+      pz = p.curZ + p.oz;
+      edgeFade = p.isGrip ? 0.95 : (0.55 + Math.sin(t * Math.PI) * 0.45);
     } else {
-      // Drifting smoke arm/sleeve arching out & slightly forward from each shoulder
+      // Fallback draped idle smoke arm for distant waiting samurai
       p.armT += p.flowSpeed * dt;
       if (p.armT > 1.0) p.armT -= 1.0;
       const t = p.armT;
@@ -868,7 +1807,442 @@ function updateSmokeBody(smoke, dt, time) {
   smoke.geo.attributes.color.needsUpdate = true;
 }
 
-export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false) {
+// Generative woodblock-inspired geometric Japanese Oni / Hannya / Menpo mask overlaid very faintly in the head smoke
+function createGeometricOniTexture(seed = 1, isBoss = false) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Deterministic Mulberry32 PRNG so each rival has a distinct geometric demon face
+  let s = (seed | 0) ^ 0x9e3779b9;
+  const rand = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = (n) => Math.floor(rand() * n);
+
+  const cx = 128;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Helper to draw bilaterally symmetrical strokes across x = 128
+  const mirror = (fn) => {
+    for (const sign of [-1, 1]) {
+      ctx.save();
+      ctx.translate(cx, 0);
+      ctx.scale(sign, 1);
+      fn();
+      ctx.restore();
+    }
+  };
+
+  const hornStyle = pick(4);
+  const eyeStyle = pick(4);
+  const browStyle = pick(3);
+  const mouthStyle = pick(4);
+  const faceW = 62 + rand() * 14;
+  const jawW = 36 + rand() * 14;
+
+  // 1. Bold woodblock-style geometric facial contour & cheekbone ridge (thick enough to survive 3D distance!)
+  mirror(() => {
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 54);
+    ctx.lineTo(faceW * 0.72, 60);
+    ctx.lineTo(faceW, 108);
+    ctx.lineTo(faceW * 0.88, 162);
+    ctx.lineTo(jawW, 214);
+    ctx.lineTo(0, 226);
+    ctx.stroke();
+
+    // Inner angular cheekbone & temple facet lines
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(faceW * 0.92, 114);
+    ctx.lineTo(faceW * 0.56, 138);
+    ctx.lineTo(jawW * 0.92, 166);
+    ctx.stroke();
+
+    // Woodblock-style geometric cheek/temple hatching lines
+    ctx.lineWidth = 2.8;
+    const hatchCount = 4 + pick(2);
+    for (let i = 0; i < hatchCount; i++) {
+      const u = i / Math.max(1, hatchCount - 1);
+      const x0 = faceW * (0.64 + u * 0.24);
+      const y0 = 136 + u * 30;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 - 16, y0 + 11);
+      ctx.stroke();
+    }
+  });
+
+  // 2. Generative Oni / Hannya Horns (bold woodblock silhouettes with parallel band rings!)
+  mirror(() => {
+    const baseX = faceW * (0.48 + rand() * 0.14);
+    const baseY = 66;
+    const tipH = isBoss ? 12 : (18 + rand() * 14);
+    ctx.lineWidth = 6.2;
+
+    if (hornStyle === 0) {
+      // Swept curved Hannya horns with concentric band lines
+      const tipX = baseX + 34 + rand() * 14;
+      ctx.beginPath();
+      ctx.moveTo(baseX - 10, baseY + 6);
+      ctx.quadraticCurveTo(baseX + 16, baseY - 18, tipX, tipH);
+      ctx.quadraticCurveTo(baseX + 26, baseY - 6, baseX + 12, baseY + 12);
+      ctx.stroke();
+      ctx.lineWidth = 3.0;
+      for (let b = 1; b <= 4; b++) {
+        const u = b / 5;
+        const bx = baseX + u * (tipX - baseX) * 0.82;
+        const by = baseY + (tipH - baseY) * u * 0.88;
+        ctx.beginPath();
+        ctx.moveTo(bx - 8 * (1 - u * 0.65), by - 3);
+        ctx.lineTo(bx + 8 * (1 - u * 0.65), by + 4);
+        ctx.stroke();
+      }
+    } else if (hornStyle === 1) {
+      // Angular stepped geometric lightning horns
+      const midX = baseX + 18;
+      const midY = baseY - 22;
+      const tipX = baseX + 10;
+      ctx.beginPath();
+      ctx.moveTo(baseX - 9, baseY + 6);
+      ctx.lineTo(midX - 5, midY + 4);
+      ctx.lineTo(tipX, tipH);
+      ctx.lineTo(midX + 10, midY - 2);
+      ctx.lineTo(baseX + 11, baseY + 10);
+      ctx.stroke();
+    } else if (hornStyle === 2) {
+      // Tall twin vertical Oni spikes with geometric diamond base
+      const tipX = baseX + 6;
+      ctx.beginPath();
+      ctx.moveTo(baseX - 9, baseY + 8);
+      ctx.lineTo(tipX, tipH);
+      ctx.lineTo(baseX + 10, baseY + 8);
+      ctx.stroke();
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.moveTo(baseX, baseY + 14);
+      ctx.lineTo(baseX + 9, baseY + 6);
+      ctx.lineTo(baseX, baseY - 5);
+      ctx.lineTo(baseX - 9, baseY + 6);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      // Wide low crescent bull-demon horns
+      const tipX = baseX + 38;
+      ctx.beginPath();
+      ctx.moveTo(baseX - 7, baseY + 10);
+      ctx.lineTo(baseX + 26, baseY + 4);
+      ctx.lineTo(tipX, tipH + 10);
+      ctx.lineTo(baseX + 34, baseY + 16);
+      ctx.lineTo(baseX + 8, baseY + 20);
+      ctx.stroke();
+    }
+  });
+
+  // 3. Geometric Forehead Crest & Vertical Brow Hatching
+  ctx.lineWidth = 4.6;
+  if (browStyle === 0) {
+    // Triple-chevron uroko crest
+    for (let k = 0; k < 2; k++) {
+      const y = 66 + k * 13;
+      ctx.beginPath();
+      ctx.moveTo(cx - 18 + k * 4, y);
+      ctx.lineTo(cx, y + 13);
+      ctx.lineTo(cx + 18 - k * 4, y);
+      ctx.stroke();
+    }
+  } else if (browStyle === 1) {
+    // Concentric diamond third-eye seal
+    ctx.beginPath();
+    ctx.moveTo(cx, 60);
+    ctx.lineTo(cx + 16, 76);
+    ctx.lineTo(cx, 92);
+    ctx.lineTo(cx - 16, 76);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, 76, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Bold V-furrow crest
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, 64);
+    ctx.lineTo(cx, 94);
+    ctx.lineTo(cx + 24, 64);
+    ctx.stroke();
+  }
+
+  // Parallel woodblock vertical brow ridges
+  mirror(() => {
+    ctx.lineWidth = 5.6;
+    ctx.beginPath();
+    ctx.moveTo(6, 108);
+    ctx.lineTo(22, 90);
+    ctx.lineTo(52, 95);
+    ctx.stroke();
+
+    ctx.lineWidth = 3.2;
+    for (let i = 0; i < 4; i++) {
+      const x = 16 + i * 10;
+      ctx.beginPath();
+      ctx.moveTo(x, 80 + i * 1.5);
+      ctx.lineTo(x + 2, 94 + i * 1.2);
+      ctx.stroke();
+    }
+  });
+
+  // 4. Generative Glaring Demon Eyes (bold enough to glimmer faintly through smoke!)
+  mirror(() => {
+    const ex = 28;
+    const ey = 120;
+    ctx.lineWidth = 5.4;
+    if (eyeStyle === 0) {
+      // Stark concentric staring rings (woodblock Hannya / Oni glare)
+      ctx.beginPath();
+      ctx.arc(ex, ey, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 9.0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (eyeStyle === 1) {
+      // Sharp slanted geometric diamond eyes
+      ctx.beginPath();
+      ctx.moveTo(ex - 15, ey + 5);
+      ctx.lineTo(ex, ey - 9);
+      ctx.lineTo(ex + 17, ey - 5);
+      ctx.lineTo(ex + 2, ey + 10);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ex + 1, ey, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (eyeStyle === 2) {
+      // Fierce double-crescent Kabuki glare
+      ctx.beginPath();
+      ctx.moveTo(ex - 14, ey + 5);
+      ctx.quadraticCurveTo(ex + 2, ey - 13, ex + 17, ey - 3);
+      ctx.quadraticCurveTo(ex + 2, ey + 11, ex - 14, ey + 5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ex + 1, ey, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Geometric hexagonal demon eyes with vertical slit pupil
+      ctx.beginPath();
+      ctx.moveTo(ex - 14, ey + 2);
+      ctx.lineTo(ex - 5, ey - 9);
+      ctx.lineTo(ex + 10, ey - 9);
+      ctx.lineTo(ex + 16, ey - 1);
+      ctx.lineTo(ex + 7, ey + 9);
+      ctx.lineTo(ex - 7, ey + 9);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(ex + 1, ey - 7);
+      ctx.lineTo(ex + 1, ey + 7);
+      ctx.stroke();
+    }
+  });
+
+  // 5. Geometric Nose Bridge
+  ctx.lineWidth = 4.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, 108);
+  ctx.lineTo(cx - 12, 146);
+  ctx.lineTo(cx, 152);
+  ctx.lineTo(cx + 12, 146);
+  ctx.closePath();
+  ctx.stroke();
+
+  // 6. Generative Geometric Fangs / Grimace / Samurai Menpo Lattice
+  mirror(() => {
+    ctx.lineWidth = 5.4;
+    if (mouthStyle === 0) {
+      // Wide angular fanged Oni grin with geometric teeth bars
+      ctx.beginPath();
+      ctx.moveTo(0, 168);
+      ctx.lineTo(24, 171);
+      ctx.lineTo(44, 162);
+      ctx.lineTo(34, 194);
+      ctx.lineTo(14, 198);
+      ctx.lineTo(0, 195);
+      ctx.stroke();
+
+      // Sharp geometric fangs & teeth
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.moveTo(18, 170);
+      ctx.lineTo(24, 189);
+      ctx.lineTo(30, 168);
+      ctx.stroke();
+      ctx.lineWidth = 3.0;
+      for (let t = 5; t <= 15; t += 5) {
+        ctx.beginPath();
+        ctx.moveTo(t, 169);
+        ctx.lineTo(t, 182);
+        ctx.stroke();
+      }
+    } else if (mouthStyle === 1) {
+      // Snarling crescent mouth with prominent lower tusks
+      ctx.beginPath();
+      ctx.moveTo(0, 174);
+      ctx.quadraticCurveTo(22, 166, 42, 176);
+      ctx.quadraticCurveTo(24, 202, 0, 194);
+      ctx.stroke();
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.moveTo(18, 194);
+      ctx.lineTo(26, 169);
+      ctx.lineTo(32, 190);
+      ctx.stroke();
+    } else if (mouthStyle === 2) {
+      // Stoic geometric samurai Menpo war-mask lattice
+      ctx.beginPath();
+      ctx.moveTo(0, 166);
+      ctx.lineTo(36, 168);
+      ctx.lineTo(26, 204);
+      ctx.lineTo(0, 210);
+      ctx.stroke();
+      ctx.lineWidth = 3.4;
+      for (let k = 0; k < 3; k++) {
+        const y = 176 + k * 9;
+        ctx.beginPath();
+        ctx.moveTo(4, y);
+        ctx.lineTo(28 - k * 3, y - 3);
+        ctx.stroke();
+      }
+    } else {
+      // Minimalist jagged geometric chevron mouth
+      ctx.beginPath();
+      ctx.moveTo(0, 174);
+      ctx.lineTo(12, 185);
+      ctx.lineTo(24, 172);
+      ctx.lineTo(38, 183);
+      ctx.stroke();
+    }
+  });
+
+  // Soft radial feathering so the geometric mask has zero hard border and dissolves naturally into the head smoke
+  ctx.globalCompositeOperation = 'destination-in';
+  const fade = ctx.createRadialGradient(cx, 128, 42, cx, 128, 124);
+  fade.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  fade.addColorStop(0.76, 'rgba(255, 255, 255, 0.85)');
+  fade.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  // Disable mipmapping so bold geometric linework never gets crushed to zero alpha at 3-5m dueling distance
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildOniFaceOverlay(seed = 1, isBoss = false) {
+  const tex = createGeometricOniTexture(seed, isBoss);
+
+  // Gently bowed 3D mask curvature (never looks like a flat pasted sticker)
+  const geo = new THREE.PlaneGeometry(0.36, 0.40, 6, 6);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const zCurve = (1 - Math.min(1, (x * x) / 0.036 + (y * y) / 0.055)) * 0.055;
+    pos.setZ(i, zCurve);
+  }
+  geo.computeVertexNormals();
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMaskTex: { value: tex },
+      uTime: { value: 0.0 },
+      uSeed: { value: ((seed & 1023) / 1023) * 10.0 },
+      uOpacity: { value: isBoss ? 0.16 : 0.13 },
+      uColor: { value: new THREE.Color(isBoss ? 0xdcb4a4 : 0xb6c4da) }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMaskTex;
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        // Gentle rising smoke turbulence warping the geometric demon lines
+        float t = uTime * 0.65 + uSeed;
+        vec2 warp = vec2(
+          vnoise(vUv * 3.8 + vec2(t * 0.4, -t * 0.7)) - 0.5,
+          vnoise(vUv * 4.2 + vec2(-t * 0.35, -t * 0.9 + 5.1)) - 0.5
+        ) * 0.026;
+        vec4 texel = texture2D(uMaskTex, vUv + warp);
+        if (texel.a < 0.04) discard;
+
+        // Drifting smoke veil: faint enough to feel phantom-like, clear enough to catch when mist parts
+        float wisp = vnoise(vUv * 2.5 + vec2(uSeed, -uTime * 0.54)) * 0.65
+                   + vnoise(vUv * 5.0 + vec2(-uTime * 0.28, -uTime * 0.84)) * 0.35;
+        float veil = 0.06 + 0.94 * smoothstep(0.20, 0.80, wisp);
+
+        float alpha = texel.a * uOpacity * veil;
+        if (alpha < 0.008) discard;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  // Sit cleanly on the front surface of the head smoke (above the Chudan sword guard)
+  mesh.position.set(0, 1.56, 0.16);
+  mesh.renderOrder = 1;
+  return { mesh, mat, tex };
+}
+
+export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false, seed = 1) {
   const vis = getArchetypeVisual(archetype);
   const accentColor = isBoss ? 0xf2c05a : (vis.accentColor || style.accentColor || 0xd4a44a);
   const wrapColor = vis.wrapColor || style.armorColor || 0x1b2232;
@@ -886,18 +2260,26 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Living, shape-shifting sumi-e smoke swirl (leaner count in stereo VR for locked Quest 2 72Hz)
+  // Living, shape-shifting sumi-e smoke swirl (many small, fine puffs for crisp ink density)
   const bossTint = isBoss
     ? [Math.min(0.45, vis.smokeTint[0] + 0.10), Math.min(0.32, vis.smokeTint[1] + 0.03), Math.max(0.08, vis.smokeTint[2] - 0.04)]
     : vis.smokeTint;
-  const puffCount = isXR ? (isBoss ? 116 : 84) : (isBoss ? 148 : 112);
+  const puffCount = isXR ? (isBoss ? 290 : 230) : (isBoss ? 520 : 420);
   const smoke = buildSmokeBody(puffCount, false, bossTint);
   if (isBoss) {
     smoke.points.scale.set(1.12, 1.10, 1.12);
-    smoke.mat.size = 0.54;
-    smoke.mat.opacity = 0.74;
+    smoke.mat.size = 0.27;
+    smoke.mat.opacity = 0.82;
   }
   body.add(smoke.points);
+
+  // Very faint generative geometric Oni / Hannya face emerging on the front of the head smoke
+  const oniMask = buildOniFaceOverlay(seed, isBoss);
+  if (isBoss) {
+    oniMask.mesh.scale.setScalar(1.14);
+    oniMask.mesh.position.set(0, 1.68, 0.18);
+  }
+  body.add(oniMask.mesh);
 
   // Primary floating weapon stands cleanly IN FRONT of the smoke swirl
   const swordPivot = new THREE.Group();
@@ -934,16 +2316,47 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
     offhandPivot.add(offhandWeapon.group);
   }
 
+  // Exact weapon grip anchor offsets in weapon-group local coordinates for 2-bone IK smoke arms
+  const rightGripLocal = archetype === 'yari'
+    ? new THREE.Vector3(0, -0.32, 0)
+    : archetype === 'odachi'
+      ? new THREE.Vector3(0, -0.08, 0)
+      : archetype === 'niten'
+        ? new THREE.Vector3(0, -0.09, 0)
+        : new THREE.Vector3(0, -0.06, 0);
+  const leftGripLocal = archetype === 'yari'
+    ? new THREE.Vector3(0, 0.26, 0)
+    : archetype === 'odachi'
+      ? new THREE.Vector3(0, -0.32, 0)
+      : archetype === 'niten'
+        ? new THREE.Vector3(0, -0.09, 0) // anchored on offhandWeapon.group
+        : new THREE.Vector3(0, -0.22, 0);
+
+  const pose = {
+    torsoYaw: 0,
+    torsoLean: 0,
+    rightShoulder: new THREE.Vector3(-0.24, 1.38, -0.02),
+    leftShoulder: new THREE.Vector3(0.24, 1.38, -0.02),
+    rightElbow: new THREE.Vector3(-0.34, 1.12, 0.08),
+    leftElbow: new THREE.Vector3(0.34, 1.12, 0.08),
+    rightHand: new THREE.Vector3(-0.08, 1.18, 0.36),
+    leftHand: new THREE.Vector3(0.08, 1.12, 0.34)
+  };
+
   return {
     root,
     body,
     smoke,
+    oniMask,
     archetype,
     isBoss,
     swordPivot,
     katana,
     offhandPivot,
-    offhandWeapon
+    offhandWeapon,
+    rightGripLocal,
+    leftGripLocal,
+    pose
   };
 }
 
@@ -1039,7 +2452,6 @@ export class DuelScene {
 
     this.lanternHalos = [];
     this.bambooMesh = null;
-    this.petals = null;
     this.time = 0;
     this.lookYaw = Math.PI; // smoothly tracks yaw toward active rival without snapping
     this.lookPitch = -0.06;
@@ -1504,27 +2916,6 @@ export class DuelScene {
     bambooMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(bambooMesh);
     this.bambooMesh = bambooMesh;
-
-    // Floating dusk petals / embers
-    const pCount = 56;
-    const pPos = new Float32Array(pCount * 3);
-    this.petalData = [];
-    for (let i = 0; i < pCount; i++) {
-      const x = (Math.random() - 0.5) * 20;
-      const y = 0.4 + Math.random() * 6.5;
-      const z = (Math.random() - 0.5) * 20;
-      pPos[i * 3] = x;
-      pPos[i * 3 + 1] = y;
-      pPos[i * 3 + 2] = z;
-      this.petalData.push({ vx: 0.35 + Math.random() * 0.45, vy: -0.22 - Math.random() * 0.25, phase: Math.random() * 6.28 });
-    }
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-    this.petals = new THREE.Points(
-      pGeo,
-      new THREE.PointsMaterial({ color: 0xf4b69c, size: 0.075, transparent: true, opacity: 0.65, depthWrite: false })
-    );
-    this.scene.add(this.petals);
   }
 
   _buildPlayerWeapon() {
@@ -1560,6 +2951,8 @@ export class DuelScene {
     }
     this.playerOffhandAnchor.visible = false;
     this.playerOffhandWeapon = null;
+    this.playerGhostHands = null;
+    this.playerOffhandGhostHand = null;
     if (this.playerRibbon) this.playerRibbon.clear();
     if (this.playerOffhandRibbon) this.playerOffhandRibbon.clear();
 
@@ -1606,6 +2999,26 @@ export class DuelScene {
       }
     }
 
+    // Mount ethereal semitransparent ghost samurai hand(s) gripping the player's blade hilt (2D + WebXR!)
+    const twoHanded = bladeId !== 'wakizashi' && bladeId !== 'niten';
+    const lowerY = bladeId === 'nodachi' ? -0.29 : -0.21;
+    this.playerGhostHands = buildGhostSwordHands({
+      twoHanded,
+      side: 1,
+      lowerY,
+      muramasaTint: bladeId === 'muramasa'
+    });
+    this.playerKatana.group.add(this.playerGhostHands.group);
+
+    if (this.playerOffhandWeapon) {
+      this.playerOffhandGhostHand = buildGhostSwordHands({
+        twoHanded: false,
+        side: -1,
+        muramasaTint: false
+      });
+      this.playerOffhandWeapon.group.add(this.playerOffhandGhostHand.group);
+    }
+
     this._mountPlayerBladesForCurrentMode();
   }
 
@@ -1634,7 +3047,9 @@ export class DuelScene {
       const key = en.id ?? 0;
       aliveIds.add(key);
       if (!this.enemyRigMap.has(key)) {
-        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss), this.isXRPresenting());
+        const archHash = (en.archetype || 'ronin').split('').reduce((acc, ch) => ((acc * 31) + ch.charCodeAt(0)) | 0, 17);
+        const maskSeed = (((key + 1) * 2654435761) ^ archHash ^ ((state.wave || 1) * 97)) >>> 0;
+        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss), this.isXRPresenting(), maskSeed);
         rig.root.position.set(en.x, 0, en.z);
         this.scene.add(rig.root);
         const ribbon = new SlashRibbon(this.scene, 0xff9b7a, 14);
@@ -1820,19 +3235,21 @@ export class DuelScene {
     const lowerPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal.clone().negate(), cutOrigin);
 
     const srcArr = rig?.smoke?.geo?.attributes?.position?.array;
-    const count = srcArr ? Math.floor(srcArr.length / 3) : 112;
-    const basePos = new Float32Array(count * 3);
-    const baseCol = new Float32Array(count * 3);
+    const count = srcArr ? Math.floor(srcArr.length / 3) : 160;
+    const sScale = rig?.smoke?.points?.scale || { x: 1, y: 1, z: 1 };
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-
     const [tr, tg, tb] = rig?.smoke?.tint || [0.15, 0.17, 0.26];
+
+    // Partition smoke puffs cleanly into upper & lower halves while preserving exact world-space silhouette
+    const upperParticles = [];
+    const lowerParticles = [];
     for (let i = 0; i < count; i++) {
       let lx, ly, lz;
       if (srcArr) {
-        lx = srcArr[i * 3];
-        ly = srcArr[i * 3 + 1];
-        lz = srcArr[i * 3 + 2];
+        lx = srcArr[i * 3] * sScale.x;
+        ly = srcArr[i * 3 + 1] * sScale.y;
+        lz = srcArr[i * 3 + 2] * sScale.z;
       } else {
         const a = Math.random() * Math.PI * 2;
         lx = Math.cos(a) * 0.25;
@@ -1843,73 +3260,96 @@ export class DuelScene {
       const wy = ly;
       const wz = worldZ - lx * sinY + lz * cosY;
 
-      basePos[i * 3] = wx;
-      basePos[i * 3 + 1] = wy;
-      basePos[i * 3 + 2] = wz;
-
-      // Subtle crimson tint right along the surgical cut seam, preserving archetype smoke color
       const signedD = (wx - cutOrigin.x) * cutNormal.x + (wy - cutOrigin.y) * cutNormal.y + (wz - cutOrigin.z) * cutNormal.z;
-      const seamHot = Math.abs(signedD) < 0.14 ? 0.55 : 0;
-      baseCol[i * 3] = (tr + 0.07) + seamHot * 0.65;
-      baseCol[i * 3 + 1] = (tg + 0.07) * (1 - seamHot * 0.5);
-      baseCol[i * 3 + 2] = (tb + 0.08) * (1 - seamHot * 0.5);
+      const absD = Math.abs(signedD);
+      const seamProx = Math.max(0, 1 - absD / 0.26);
+      const radialD = Math.hypot(lx, lz);
+      const outX = radialD > 0.01 ? (wx - worldX) / radialD : Math.cos(i * 2.399);
+      const outZ = radialD > 0.01 ? (wz - worldZ) / radialD : Math.sin(i * 2.399);
+
+      // Edge-first collapse timing: cut rim & outer silhouette deflate first, dense core slumps a beat later
+      const edgeFactor = Math.max(seamProx, Math.min(1, radialD / 0.30));
+      const collapseDelay = 0.28 + (1 - edgeFactor) * 0.34 + Math.random() * 0.14;
+
+      const seamHot = absD < 0.14 ? 0.55 : 0;
+      const colR = (tr + 0.07) + seamHot * 0.65;
+      const colG = (tg + 0.07) * (1 - seamHot * 0.5);
+      const colB = (tb + 0.08) * (1 - seamHot * 0.5);
+
+      const pObj = {
+        x: wx, y: wy, z: wz,
+        vx: 0, vy: 0, vz: 0,
+        outX, outZ,
+        seamProx,
+        edgeFactor,
+        collapseDelay,
+        swirlPhase: Math.random() * Math.PI * 2,
+        swirlDir: Math.random() < 0.5 ? 1 : -1,
+        r: colR, g: colG, b: colB
+      };
+      if (signedD >= 0) upperParticles.push(pObj);
+      else lowerParticles.push(pObj);
     }
 
-    const sharedGeo = new THREE.BufferGeometry();
-    sharedGeo.setAttribute('position', new THREE.BufferAttribute(basePos, 3));
-    sharedGeo.setAttribute('color', new THREE.BufferAttribute(baseCol, 3));
+    const buildHalf = (list, clipPlane) => {
+      const pos = new Float32Array(list.length * 3);
+      const col = new Float32Array(list.length * 3);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i];
+        pos[i * 3] = p.x;
+        pos[i * 3 + 1] = p.y;
+        pos[i * 3 + 2] = p.z;
+        col[i * 3] = p.r;
+        col[i * 3 + 1] = p.g;
+        col[i * 3 + 2] = p.b;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const mat = new THREE.PointsMaterial({
+        size: 0.24,
+        map: getSmokePuffTexture(),
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.80,
+        depthWrite: false,
+        clippingPlanes: [clipPlane]
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.frustumCulled = false;
+      return { list, geo, mat, pts, plane: clipPlane };
+    };
 
-    const upperMat = new THREE.PointsMaterial({
-      size: 0.50,
-      map: getSmokePuffTexture(),
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-      clippingPlanes: [upperPlane]
-    });
-    const lowerMat = new THREE.PointsMaterial({
-      size: 0.50,
-      map: getSmokePuffTexture(),
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-      clippingPlanes: [lowerPlane]
-    });
-
-    const upperPts = new THREE.Points(sharedGeo, upperMat);
-    const lowerPts = new THREE.Points(sharedGeo, lowerMat);
-    upperPts.frustumCulled = false;
-    lowerPts.frustumCulled = false;
+    const upper = buildHalf(upperParticles, upperPlane);
+    const lower = buildHalf(lowerParticles, lowerPlane);
 
     const root = new THREE.Group();
-    root.add(upperPts, lowerPts);
+    root.add(upper.pts, lower.pts);
     this.scene.add(root);
 
-    // Rigid cohesive slide along the exact cut plane (like slicing solid marble/ink!)
-    const upperVel = cutDir.clone().multiplyScalar(0.85).addScaledVector(cutNormal, 0.72);
-    const lowerVel = cutNormal.clone().multiplyScalar(-0.34).addScaledVector(cutDir, -0.18);
+    // Phase 2 rigid cohesive slide along the exact cut plane before balloon-like deflation & edge collapse!
+    const upperVel = cutDir.clone().multiplyScalar(0.88).addScaledVector(cutNormal, 0.72);
+    const lowerVel = cutNormal.clone().multiplyScalar(-0.32).addScaledVector(cutDir, -0.16);
 
     this.slicedRemains.push({
       root,
-      upperPts,
-      lowerPts,
-      upperMat,
-      lowerMat,
-      upperPlane,
-      lowerPlane,
+      upper,
+      lower,
+      cutDir: cutDir.clone(),
+      cutNormal: cutNormal.clone(),
       upperVel,
       lowerVel,
+      unsealed: false,
       age: 0,
-      maxAge: 1.45
+      maxAge: 2.15
     });
   }
 
   _updateSlicedRemains(dt) {
+    const simDt = Math.min(dt, 0.05);
     for (let i = this.slicedRemains.length - 1; i >= 0; i--) {
       const s = this.slicedRemains[i];
-      s.age += dt;
+      s.age += simDt;
       if (s.age >= s.maxAge) {
         this.scene.remove(s.root);
         disposeObject3D(s.root);
@@ -1917,41 +3357,118 @@ export class DuelScene {
         continue;
       }
 
-      // Brief 110ms Kurosawa zanshin pause, then the two razor-cut smoke halves slide cleanly apart
-      if (s.age > 0.11) {
-        const damp = Math.pow(0.45, dt);
-        const ux = s.upperVel.x * dt;
-        const uy = s.upperVel.y * dt;
-        const uz = s.upperVel.z * dt;
-        s.upperPts.position.x += ux;
-        s.upperPts.position.y += uy;
-        s.upperPts.position.z += uz;
+      // Phase 1 (0 -> 0.13s): Kurosawa zanshin stillness holding the razor-clean cut seam
+      // Phase 2 (0.13s+): Clean cohesive slide apart along the exact cut plane
+      if (s.age > 0.13) {
+        const damp = Math.pow(0.28, simDt);
+        const ux = s.upperVel.x * simDt;
+        const uy = s.upperVel.y * simDt;
+        const uz = s.upperVel.z * simDt;
+        s.upper.pts.position.x += ux;
+        s.upper.pts.position.y += uy;
+        s.upper.pts.position.z += uz;
         this._tmpTrans.set(ux, uy, uz);
-        s.upperPlane.translate(this._tmpTrans);
+        s.upper.plane.translate(this._tmpTrans);
         s.upperVel.multiplyScalar(damp);
 
-        const lx = s.lowerVel.x * dt;
-        const ly = s.lowerVel.y * dt;
-        const lz = s.lowerVel.z * dt;
-        s.lowerPts.position.x += lx;
-        s.lowerPts.position.y += ly;
-        s.lowerPts.position.z += lz;
+        const lx = s.lowerVel.x * simDt;
+        const ly = s.lowerVel.y * simDt;
+        const lz = s.lowerVel.z * simDt;
+        s.lower.pts.position.x += lx;
+        s.lower.pts.position.y += ly;
+        s.lower.pts.position.z += lz;
         this._tmpTrans.set(lx, ly, lz);
-        s.lowerPlane.translate(this._tmpTrans);
+        s.lower.plane.translate(this._tmpTrans);
         s.lowerVel.multiplyScalar(damp);
       }
 
-      // Hold opacity cleanly during the slide, then dissolve softly at the end
-      const fade = s.age < 0.65 ? 1.0 : Math.max(0, 1 - (s.age - 0.65) / (s.maxAge - 0.65));
-      s.upperMat.opacity = fade * 0.78;
-      s.lowerMat.opacity = fade * 0.78;
+      // Around 0.48s, unseal the razor clipping planes so the cut rim blooms open and deflates naturally
+      if (!s.unsealed && s.age >= 0.48) {
+        s.unsealed = true;
+        s.upper.mat.clippingPlanes = [];
+        s.lower.mat.clippingPlanes = [];
+      }
+
+      // Phase 3 (0.28s+): Balloon-like smoke deflation — edges & cut rim vent and collapse downward first,
+      // then the inner core slumps and spreads outward across the courtyard gravel!
+      if (s.age > 0.26) {
+        const airDrag = Math.pow(0.24, simDt);
+        const updateHalf = (half, isUpper) => {
+          const pos = half.geo.attributes.position.array;
+          const offY = half.pts.position.y;
+          const list = half.list;
+          for (let k = 0; k < list.length; k++) {
+            const p = list[k];
+            const elapsed = s.age - p.collapseDelay;
+            if (elapsed <= 0) continue;
+
+            // Smooth ramp-in of deflation so each puff peels off the solid silhouette organically
+            const ramp = Math.min(1, elapsed / 0.28);
+
+            // 1. Venting outward from the sliced seam & outer edges (like a punctured smoke balloon)
+            const vent = (0.35 + p.seamProx * 1.15 + p.edgeFactor * 0.55) * ramp * (1 - Math.min(0.85, elapsed * 0.55));
+            const swirl = elapsed * 2.2 + p.swirlPhase;
+            const tangX = -p.outZ * p.swirlDir;
+            const tangZ = p.outX * p.swirlDir;
+
+            p.vx += (p.outX * vent + tangX * 0.35 * ramp + Math.cos(swirl) * 0.22 * ramp) * simDt;
+            p.vz += (p.outZ * vent + tangZ * 0.35 * ramp + Math.sin(swirl) * 0.22 * ramp) * simDt;
+
+            // 2. Deflating downward collapse (outer edges & upper half lose buoyancy and slump toward the gravel)
+            const worldY = p.y + offY;
+            if (worldY > 0.14) {
+              const grav = (isUpper ? 1.85 : 1.25) * (0.55 + p.edgeFactor * 0.65) * ramp;
+              p.vy -= grav * simDt;
+            } else {
+              // 3. Heavy floor spill: hitting the courtyard gravel converts downward slump into outward mist crawl!
+              p.vy *= Math.pow(0.04, simDt);
+              const floorSpill = 1.65 * ramp;
+              p.vx += (p.outX * floorSpill + tangX * 0.45) * simDt;
+              p.vz += (p.outZ * floorSpill + tangZ * 0.45) * simDt;
+            }
+
+            p.vx *= airDrag;
+            p.vz *= airDrag;
+            p.x += p.vx * simDt;
+            p.y += p.vy * simDt;
+            p.z += p.vz * simDt;
+
+            // Rest softly just above the gravel as spreading mist
+            const minLocalY = 0.055 - offY;
+            if (p.y < minLocalY) {
+              p.y = minLocalY;
+              p.vy = Math.max(0, p.vy);
+            }
+
+            const idx = k * 3;
+            pos[idx] = p.x;
+            pos[idx + 1] = p.y;
+            pos[idx + 2] = p.z;
+          }
+          half.geo.attributes.position.needsUpdate = true;
+        };
+
+        updateHalf(s.upper, true);
+        updateHalf(s.lower, false);
+      }
+
+      // Softly billow puff size outward as the dense ink collapses into thin spreading floor mist
+      const expandT = Math.max(0, Math.min(1, (s.age - 0.42) / (s.maxAge - 0.42)));
+      const puffSize = 0.24 + expandT * 0.24;
+      s.upper.mat.size = puffSize;
+      s.lower.mat.size = puffSize;
+
+      // Hold rich ink opacity through the crisp cut & early slump, then dissolve smoothly into night air
+      const fade = s.age < 0.85 ? 1.0 : Math.pow(Math.max(0, 1 - (s.age - 0.85) / (s.maxAge - 0.85)), 1.35);
+      s.upper.mat.opacity = fade * 0.80;
+      s.lower.mat.opacity = fade * 0.80;
     }
   }
 
   _buildWaitingFigure(archetype = 'ronin', phase = 0) {
     const vis = getArchetypeVisual(archetype);
     const g = new THREE.Group();
-    const smoke = buildSmokeBody(30, true, vis.smokeTint);
+    const smoke = buildSmokeBody(110, true, vis.smokeTint);
     g.add(smoke.points);
 
     if (archetype === 'yari') {
@@ -2031,7 +3548,11 @@ export class DuelScene {
       if (m.smoke && updateBgSmoke) updateSmokeBody(m.smoke, 0.032, this.time + m.phase);
     }
 
-    // Sync fallen weapons embedded in the courtyard gravel (accumulating battlefield of katanas, spears & odachis!)
+    // Animate ethereal Fresnel shimmer on all translucent fallen enemy weapons
+    if (_fallenGhostBladeMat) _fallenGhostBladeMat.uniforms.uTime.value = this.time;
+    if (_fallenGhostHiltMat) _fallenGhostHiltMat.uniforms.uTime.value = this.time;
+
+    // Sync fallen weapons embedded in the courtyard gravel (accumulating battlefield of translucent phantom weapons!)
     const fallen = state.fallenBlades || [];
     while (this.fallenCount < fallen.length) {
       const f = fallen[this.fallenCount];
@@ -2061,20 +3582,24 @@ export class DuelScene {
         this.fallenGroup.add(k.group);
       } else if (arch === 'yari') {
         const y = buildYari({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        applyFallenGhostMaterial(y);
         y.group.position.set(f.x, 1.34, f.z);
         y.group.rotation.set(Math.PI - 0.14 + tilt * 0.6, f.yaw, 0.12 + tilt * 0.5);
         this.fallenGroup.add(y.group);
       } else if (arch === 'odachi') {
         const o = buildOdachi({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        applyFallenGhostMaterial(o);
         o.group.position.set(f.x, 1.12, f.z);
         o.group.rotation.set(Math.PI - 0.16 + tilt, f.yaw, 0.12 + tilt * 0.5);
         this.fallenGroup.add(o.group);
       } else if (arch === 'niten') {
         const pair = new THREE.Group();
         const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        applyFallenGhostMaterial(k);
         k.group.position.set(-0.08, 0.72, 0);
         k.group.rotation.set(Math.PI - 0.18 + tilt, 0, 0.22);
         const w = buildWakizashi({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        applyFallenGhostMaterial(w);
         w.group.position.set(0.10, 0.48, 0.04);
         w.group.rotation.set(Math.PI - 0.14 - tilt, 0.3, -0.24);
         pair.add(k.group, w.group);
@@ -2083,6 +3608,7 @@ export class DuelScene {
         this.fallenGroup.add(pair);
       } else {
         const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        applyFallenGhostMaterial(k);
         k.group.position.set(f.x, 0.72, f.z);
         k.group.rotation.set(Math.PI - 0.16 + tilt, f.yaw, 0.14 + tilt * 0.5);
         this.fallenGroup.add(k.group);
@@ -2190,21 +3716,6 @@ export class DuelScene {
     if (this.bambooMesh) {
       this.bambooMesh.rotation.z = Math.sin(this.time * 0.85) * 0.012;
     }
-
-    // Drift petals
-    const pArr = this.petals.geometry.attributes.position.array;
-    for (let i = 0; i < this.petalData.length; i++) {
-      const d = this.petalData[i];
-      pArr[i * 3] += (d.vx + Math.sin(this.time + d.phase) * 0.15) * dt;
-      pArr[i * 3 + 1] += d.vy * dt;
-      pArr[i * 3 + 2] += Math.cos(this.time * 0.7 + d.phase) * 0.18 * dt;
-      if (pArr[i * 3 + 1] < 0.05) {
-        pArr[i * 3 + 1] = 6.2;
-        pArr[i * 3] = (Math.random() - 0.5) * 18;
-        pArr[i * 3 + 2] = (Math.random() - 0.5) * 18;
-      }
-    }
-    this.petals.geometry.attributes.position.needsUpdate = true;
 
     // Update camera position (or comfort-safe XR Rig in WebXR!)
     const p = state.player;
@@ -2376,19 +3887,42 @@ export class DuelScene {
         this.camera.updateProjectionMatrix();
       }
 
-      // Project every alive rival's real 3D torso to 2D screen coordinates for direct screen-space slashing
+      // Project every alive rival's real 3D torso/neck spine to 2D screen coordinates for honest screen-space slashing
       this.camera.updateMatrixWorld(true);
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       for (const en of activeEnemies) {
         if (!en || en.state === 'defeated') continue;
-        this._tmpProj.set(en.x, 1.24, en.z).project(this.camera);
-        const sx = (this._tmpProj.x * 0.5 + 0.5) * vw;
-        const sy = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+        const entry = this.enemyRigMap.get(en.id ?? 0);
+        const lean = entry?.rig?.pose ? Math.max(0, entry.rig.pose.torsoLean) * 0.45 : 0;
+        const toPX = p.x - en.x;
+        const toPZ = p.z - en.z;
+        const toPD = Math.hypot(toPX, toPZ) || 1;
+        const fwdX = toPX / toPD;
+        const fwdZ = toPZ / toPD;
+
+        // Upper chest / neck (tracks subtle forward lunge lean & Oni mask zone)
+        this._tmpProj.set(en.x + fwdX * lean, 1.52, en.z + fwdZ * lean).project(this.camera);
+        const topX = (this._tmpProj.x * 0.5 + 0.5) * vw;
+        const topY = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+        const topInFront = this._tmpProj.z > -1 && this._tmpProj.z < 1;
+
+        // Lower torso / waist
+        this._tmpProj.set(en.x, 0.94, en.z).project(this.camera);
+        const botX = (this._tmpProj.x * 0.5 + 0.5) * vw;
+        const botY = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+
+        // Mid torso (keeps telegraphs & focus center anchored cleanly)
+        const sx = (topX + botX) * 0.5;
+        const sy = (topY + botY) * 0.5;
         en._screenX = sx;
         en._screenY = sy;
-        en._onScreen = this._tmpProj.z > -1 && this._tmpProj.z < 1 &&
-          sx >= -48 && sx <= vw + 48 && sy >= -48 && sy <= vh + 48;
+        en._screenTopX = topX;
+        en._screenTopY = topY;
+        en._screenBotX = botX;
+        en._screenBotY = botY;
+        en._onScreen = topInFront &&
+          sx >= -56 && sx <= vw + 56 && sy >= -56 && sy <= vh + 56;
       }
 
       // Update First-Person Player Katana (in XR, the real Quest controller drives the katana directly)
@@ -2406,8 +3940,11 @@ export class DuelScene {
     this._syncProjectiles(state);
     this._updateSlicedRemains(dt);
 
-    // Update 3D Sparks
-    this.sparks.update(dt);
+    // Update 3D Sparks, Volumetric Blood Splatter & Ethereal Player Ghost Hands
+    if (!this._tmpBufSize) this._tmpBufSize = new THREE.Vector2();
+    const bufH = this.renderer.getDrawingBufferSize(this._tmpBufSize).y || window.innerHeight || 900;
+    this.sparks.update(dt, bufH);
+    this._updateGhostHands(dt, state);
 
     // Update Slash Ribbons (reuse pre-allocated vectors to avoid per-frame GC)
     this.playerKatana.baseAnchor.getWorldPosition(this._tmpPBase);
@@ -2446,6 +3983,54 @@ export class DuelScene {
     }
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  _updateGhostHands(dt, state) {
+    const p = state.player;
+    const isDead = Boolean(state.finished && p.hp <= 0);
+    // Smoothly evaporate ghostly hands into wisps over the first ~0.72s when slain
+    const evap = isDead ? Math.min(1, Math.max(0, (state.deathElapsed || 0) / 0.72)) : 0;
+    const slashing = p.action === 'slash' || p.action === 'thrust';
+    const baseOpacity = slashing ? 0.84 : p.guardActive ? 0.80 : 0.68;
+
+    const updateOne = (gh) => {
+      if (!gh) return;
+      if (evap >= 0.99) {
+        gh.group.visible = false;
+        return;
+      }
+      gh.group.visible = true;
+      for (const m of [gh.mat, gh.sleeveMat]) {
+        if (!m) continue;
+        m.uniforms.uTime.value = this.time;
+        m.uniforms.uEvaporate.value = evap;
+        m.uniforms.uOpacity.value = baseOpacity;
+      }
+
+      // Animate tiny ethereal mist wisps curling off the knuckles & flaring upward as you evaporate!
+      const pos = gh.wispGeo.attributes.position.array;
+      const evapLift = evap * evap * 0.42;
+      const evapSpread = 1 + evap * 2.8;
+      for (let i = 0; i < gh.wispData.length; i++) {
+        const w = gh.wispData[i];
+        w.rise += dt * w.speed * (isDead ? 2.4 : 0.75);
+        if (!isDead && w.rise > 1) w.rise -= 1;
+        const a = w.ang + this.time * (1.2 + w.speed * 0.6) + w.phase;
+        const r = w.rad * (0.75 + w.rise * 0.6) * evapSpread;
+        const idx = i * 3;
+        pos[idx] = Math.cos(a) * r;
+        pos[idx + 1] = w.baseY + w.rise * 0.14 + evapLift;
+        pos[idx + 2] = Math.sin(a) * r;
+      }
+      gh.wispGeo.attributes.position.needsUpdate = true;
+      gh.wispMat.opacity = isDead
+        ? Math.max(0, (1 - evap) * (0.48 + evap * 0.35))
+        : (slashing ? 0.40 : 0.26);
+      gh.wispMat.size = isDead ? (0.075 + evap * 0.11) : 0.072;
+    };
+
+    updateOne(this.playerGhostHands);
+    updateOne(this.playerOffhandGhostHand);
   }
 
   _updatePlayerKatana(dt, state) {
@@ -2528,14 +4113,14 @@ export class DuelScene {
         ? -(t / 0.08) * 0.05
         : Math.sin(Math.pow((t - 0.08) / 0.92, 0.58) * Math.PI);
       hiltX = 0.04;
-      hiltY = -halfH * 0.64 + poke * 0.16;
-      hiltZ = -0.44 - poke * 0.56;
+      hiltY = -halfH * 0.50 + poke * 0.16;
+      hiltZ = -0.50 - poke * 0.54;
       bladeDir = new THREE.Vector3(-0.04, 0.20, -0.98).normalize();
     } else if (p.action === 'parryRecoil') {
       const bounce = Math.sin(Math.min(1, p.actionT) * Math.PI);
       hiltX = 0.08;
-      hiltY = -halfH * 0.72 + bounce * 0.14;
-      hiltZ = -0.42 + bounce * 0.10;
+      hiltY = -halfH * 0.54 + bounce * 0.14;
+      hiltZ = -0.50 + bounce * 0.08;
       bladeDir = new THREE.Vector3(tip.x * 0.45, 0.48 + bounce * 0.25, -0.78).normalize();
     } else if (p.guardActive) {
       // Visible defensive guard: upright vertical steel on left/right/center, horizontal overhead at top
@@ -2550,18 +4135,18 @@ export class DuelScene {
       } else {
         // Upright defensive steel positioned on the side you're guarding (blocks Yoko side swipes!)
         hiltX = gx * halfW * 0.55;
-        hiltY = -halfH * 0.72 + gy * 0.14;
+        hiltY = -halfH * 0.54 + gy * 0.14;
         hiltZ = -0.58;
         bladeDir = new THREE.Vector3(-Math.sin(p.guardBladeAngle) * 0.55, 0.92, -0.32).normalize();
       }
     } else {
-      // Chudan / Brush rest: hilt rests low at waist, blade tip tracks p.tip smoothly
+      // Chudan / Brush rest: natural forward blade angle with upper ghost hand & tsuba visible in lower foreground
       hiltX = -tip.x * 0.06;
-      hiltY = -halfH * 0.92 - 0.10 - strain * 0.05;
-      hiltZ = -0.32;
+      hiltY = -halfH * 0.68 - strain * 0.04;
+      hiltZ = -0.44;
       const tipX = tip.x * halfW * 0.95;
       const tipY = tip.y * halfH * 0.85 + idleSway - strain * 0.08;
-      bladeDir = new THREE.Vector3(tipX - hiltX, tipY - hiltY, planeZ - hiltZ).normalize();
+      bladeDir = new THREE.Vector3(tipX - hiltX, tipY - hiltY, (planeZ - 0.12) - hiltZ).normalize();
     }
 
     const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), bladeDir);
@@ -2622,12 +4207,9 @@ export class DuelScene {
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     rig.root.rotation.y = yaw;
 
-    // Living shape-shifting smoke vortex (phase-offset per rival so duo smoke swirls organically!)
+    // Phase offset for organic smoke swirl (updated right after weapon IK grip positions below!)
     const phaseOff = ((e.id || 0) * 1.73) % 6.28;
     const hover = Math.sin(this.time * 2.4 + phaseOff) * 0.04;
-    if (rig.smoke) {
-      updateSmokeBody(rig.smoke, dt, this.time + phaseOff);
-    }
 
     // Target floating primary weapon transform in rival local space
     const arch = e.archetype || 'ronin';
@@ -2924,6 +4506,90 @@ export class DuelScene {
       op.rotation.x += (orx - op.rotation.x) * rate;
       op.rotation.y += (ory - op.rotation.y) * rate;
       op.rotation.z += (orz - op.rotation.z) * rate;
+    }
+
+    // Solve human-like 2-bone arm IK & torso twist/lean so smoky arms actually grip and slash the weapon!
+    if (rig.smoke && rig.pose) {
+      sp.updateMatrix();
+      rig.katana.group.updateMatrix();
+      const sScale = rig.smoke.points.scale;
+      const invSx = 1 / (sScale.x || 1);
+      const invSy = 1 / (sScale.y || 1);
+      const invSz = 1 / (sScale.z || 1);
+
+      // Transform exact weapon hilt grip points into smoke-body local space
+      rig.pose.rightHand.copy(rig.rightGripLocal)
+        .applyMatrix4(rig.katana.group.matrix)
+        .applyMatrix4(sp.matrix);
+      rig.pose.rightHand.set(
+        rig.pose.rightHand.x * invSx,
+        rig.pose.rightHand.y * invSy,
+        rig.pose.rightHand.z * invSz
+      );
+
+      if (rig.offhandPivot && rig.offhandWeapon) {
+        rig.offhandPivot.updateMatrix();
+        rig.offhandWeapon.group.updateMatrix();
+        rig.pose.leftHand.copy(rig.leftGripLocal)
+          .applyMatrix4(rig.offhandWeapon.group.matrix)
+          .applyMatrix4(rig.offhandPivot.matrix);
+      } else {
+        rig.pose.leftHand.copy(rig.leftGripLocal)
+          .applyMatrix4(rig.katana.group.matrix)
+          .applyMatrix4(sp.matrix);
+      }
+      rig.pose.leftHand.set(
+        rig.pose.leftHand.x * invSx,
+        rig.pose.leftHand.y * invSy,
+        rig.pose.leftHand.z * invSz
+      );
+
+      // Natural human torso twist & forward lunge lean driven by hands & combat state
+      const midX = (rig.pose.rightHand.x + rig.pose.leftHand.x) * 0.5;
+      const midZ = (rig.pose.rightHand.z + rig.pose.leftHand.z) * 0.5;
+      let targetYaw = Math.max(-0.54, Math.min(0.54, midX * 0.85));
+      let targetLean = Math.max(-0.14, Math.min(0.24, (midZ - 0.30) * 0.42));
+      if (e.state === 'strike') {
+        targetLean += 0.10;
+      } else if (e.state === 'parried' || e.state === 'stagger') {
+        targetLean = -0.14;
+        targetYaw += (e.parryDir || -1) * 0.22;
+      }
+      const poseRate = Math.min(1, dt * 14);
+      rig.pose.torsoYaw += (targetYaw - rig.pose.torsoYaw) * poseRate;
+      rig.pose.torsoLean += (targetLean - rig.pose.torsoLean) * poseRate;
+
+      const cTY = Math.cos(rig.pose.torsoYaw);
+      const sTY = Math.sin(rig.pose.torsoYaw);
+      const shY = 1.38 + hover * 0.5 - Math.abs(rig.pose.torsoLean) * 0.12;
+      const shLeanZ = rig.pose.torsoLean * 0.72;
+      // Right shoulder (-X) and Left shoulder (+X) rotated with torso twist
+      rig.pose.rightShoulder.set(-0.24 * cTY - 0.02 * sTY, shY, 0.24 * sTY - 0.02 * cTY + shLeanZ);
+      rig.pose.leftShoulder.set(0.24 * cTY - 0.02 * sTY, shY, -0.24 * sTY - 0.02 * cTY + shLeanZ);
+
+      solveArmIK(rig.pose.rightShoulder, rig.pose.rightHand, 0.32, 0.31, -1, rig.pose.rightElbow);
+      solveArmIK(rig.pose.leftShoulder, rig.pose.leftHand, 0.32, 0.31, 1, rig.pose.leftElbow);
+
+      updateSmokeBody(rig.smoke, dt, this.time + phaseOff, rig.pose);
+    }
+
+    // Gently track head smoke sway & subtly sharpen the faint geometric Oni visage during windup/strike
+    if (rig.oniMask) {
+      const m = rig.oniMask.mesh;
+      const mat = rig.oniMask.mat;
+      const lean = rig.pose ? rig.pose.torsoLean : 0;
+      const tYaw = rig.pose ? rig.pose.torsoYaw : 0;
+      const baseY = rig.isBoss ? 1.68 : 1.56;
+      m.position.x = Math.sin(this.time * 1.2 + phaseOff) * 0.032;
+      m.position.y = baseY + hover * 0.65 - Math.abs(lean) * 0.10;
+      m.position.z = (rig.isBoss ? 0.18 : 0.16) + lean * 0.62;
+      m.rotation.y = tYaw * 0.45;
+      mat.uniforms.uTime.value = this.time + phaseOff;
+      const attacking = e.state === 'windup' || e.state === 'strike';
+      const baseOp = rig.isBoss ? (attacking ? 0.24 : 0.16) : (attacking ? 0.20 : 0.13);
+      const breath = 0.72 + 0.28 * Math.sin(this.time * 1.35 + phaseOff);
+      const targetOp = baseOp * breath;
+      mat.uniforms.uOpacity.value += (targetOp - mat.uniforms.uOpacity.value) * Math.min(1, dt * 7);
     }
 
     rig.katana.glint.material.opacity = glintOpacity;

@@ -280,7 +280,7 @@ const combat = new CombatEngine({
   onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null, hitPoint = null) {
     sound.playCut(isLethal || isBossVitalBreak);
     const pt = hitPoint || scene.getClashPoint(combat);
-    scene.sparks.burst(pt, isLethal ? 28 : isBossVitalBreak ? 20 : 7, 'blood');
+    scene.sparks.burst(pt, isLethal ? 32 : isBossVitalBreak ? 22 : 9, 'blood', { x: dirX, z: dirZ });
     scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : isBossVitalBreak ? 0.95 : 0.42);
     if (isLethal) {
       const yaw = Math.atan2(combat.player.x - x, combat.player.z - z);
@@ -804,11 +804,11 @@ function updateHud(dt = 0.016) {
   killCountEl.textContent = String(combat.kills);
   if (waveCountEl) waveCountEl.textContent = String(combat.wave);
 
-  // Minimalist diamond pips only during Boss encounters (zero bars or labels)
+  // Minimalist diamond pips for multi-vital rivals & bosses (zero bars or labels)
   if (bossVitalsEl) {
-    const showBoss = Boolean(e && e.isBoss && e.state !== 'defeated' && e.maxVitals > 1);
-    bossVitalsEl.classList.toggle('hidden', !showBoss);
-    if (showBoss) {
+    const showVitals = Boolean(e && e.state !== 'defeated' && e.maxVitals > 1);
+    bossVitalsEl.classList.toggle('hidden', !showVitals);
+    if (showVitals) {
       const sig = `${e.maxVitals}:${e.vitals}`;
       if (sig !== lastBossPipSig) {
         lastBossPipSig = sig;
@@ -906,8 +906,18 @@ function drawFxOverlay(dt, now) {
   input.pruneTrail(now);
   const hasTrail = input.trail.length >= 2;
   const hasFlashes = clashFlashes.length > 0;
+  const showDesktopCursor = Boolean(
+    input.enabled &&
+    input.mousePos &&
+    combat.active &&
+    !combat.paused &&
+    !combat.finished &&
+    !combat.victoryTriggered &&
+    !scene.isXRPresenting()
+  );
+  shellEl.classList.toggle('desktop-aiming', showDesktopCursor);
 
-  if (!hasTelegraph && !hasKunai && !hasFlankCue && !hasTrail && !hasFlashes) {
+  if (!hasTelegraph && !hasKunai && !hasFlankCue && !hasTrail && !hasFlashes && !showDesktopCursor) {
     if (fxHasPixels) {
       fxCtx.clearRect(0, 0, w, h);
       fxHasPixels = false;
@@ -1064,6 +1074,89 @@ function drawFxOverlay(dt, now) {
     fxCtx.fillStyle = grad;
     fxCtx.beginPath();
     fxCtx.arc(f.x, f.y, r, 0, Math.PI * 2);
+    fxCtx.fill();
+    fxCtx.restore();
+  }
+
+  // 4. Desktop-only high-contrast samurai blade cursor indicator (never drawn on touch/mobile)
+  if (showDesktopCursor) {
+    const mx = input.mousePos.x;
+    const my = input.mousePos.y;
+    const dragging = input.bladeId !== null && !input.guardActive;
+    const guarding = input.guardActive;
+
+    // Detect if cursor is aligned over an alive rival's vital torso/neck silhouette
+    let onTarget = false;
+    const enemiesList = Array.isArray(combat.enemies) ? combat.enemies : (combat.enemy ? [combat.enemy] : []);
+    const minDim = Math.min(w, h);
+    for (const en of enemiesList) {
+      if (!en || en.state === 'defeated' || en._onScreen === false) continue;
+      const tx = typeof en._screenTopX === 'number' ? en._screenTopX : en._screenX;
+      const ty = typeof en._screenTopY === 'number' ? en._screenTopY : en._screenY;
+      const bx = typeof en._screenBotX === 'number' ? en._screenBotX : en._screenX;
+      const by = typeof en._screenBotY === 'number' ? en._screenBotY : en._screenY;
+      if (typeof tx !== 'number' || typeof ty !== 'number') continue;
+      const vx = bx - tx;
+      const vy = by - ty;
+      const lenSq = vx * vx + vy * vy;
+      const t = lenSq > 1 ? Math.max(0, Math.min(1, ((mx - tx) * vx + (my - ty) * vy) / lenSq)) : 0;
+      const d = Math.hypot(mx - (tx + t * vx), my - (ty + t * vy));
+      if (d <= minDim * 0.14) {
+        onTarget = true;
+        break;
+      }
+    }
+
+    const r = dragging ? 7 : guarding ? 15 : (onTarget ? 10.5 : 12);
+    const strokeCol = dragging
+      ? 'rgba(255, 248, 224, 0.96)'
+      : guarding
+        ? 'rgba(206, 228, 255, 0.92)'
+        : onTarget
+          ? 'rgba(255, 198, 96, 0.98)'
+          : 'rgba(246, 236, 212, 0.90)';
+
+    fxCtx.save();
+    // Dark ink halo so the reticle stays effortlessly legible over both bright steel and dark smoke
+    fxCtx.strokeStyle = 'rgba(8, 10, 16, 0.72)';
+    fxCtx.lineWidth = 3.4;
+    fxCtx.beginPath();
+    fxCtx.arc(mx, my, r, 0, Math.PI * 2);
+    fxCtx.stroke();
+
+    fxCtx.strokeStyle = strokeCol;
+    fxCtx.lineWidth = onTarget ? 1.8 : 1.4;
+    fxCtx.beginPath();
+    fxCtx.arc(mx, my, r, 0, Math.PI * 2);
+    fxCtx.stroke();
+
+    // 4 crisp hairline cardinal ticks
+    if (!dragging) {
+      const inner = r + 2.5;
+      const outer = r + (onTarget ? 8.5 : 6.5);
+      fxCtx.strokeStyle = 'rgba(8, 10, 16, 0.68)';
+      fxCtx.lineWidth = 3.0;
+      fxCtx.beginPath();
+      fxCtx.moveTo(mx - outer, my); fxCtx.lineTo(mx - inner, my);
+      fxCtx.moveTo(mx + inner, my); fxCtx.lineTo(mx + outer, my);
+      fxCtx.moveTo(mx, my - outer); fxCtx.lineTo(mx, my - inner);
+      fxCtx.moveTo(mx, my + inner); fxCtx.lineTo(mx, my + outer);
+      fxCtx.stroke();
+
+      fxCtx.strokeStyle = strokeCol;
+      fxCtx.lineWidth = 1.4;
+      fxCtx.beginPath();
+      fxCtx.moveTo(mx - outer, my); fxCtx.lineTo(mx - inner, my);
+      fxCtx.moveTo(mx + inner, my); fxCtx.lineTo(mx + outer, my);
+      fxCtx.moveTo(mx, my - outer); fxCtx.lineTo(mx, my - inner);
+      fxCtx.moveTo(mx, my + inner); fxCtx.lineTo(mx, my + outer);
+      fxCtx.stroke();
+    }
+
+    // Center pinpoint diamond
+    fxCtx.fillStyle = strokeCol;
+    fxCtx.beginPath();
+    fxCtx.arc(mx, my, onTarget || dragging ? 2.5 : 2.0, 0, Math.PI * 2);
     fxCtx.fill();
     fxCtx.restore();
   }

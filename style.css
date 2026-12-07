@@ -42,6 +42,14 @@ html, body {
   background: #0b0d14;
 }
 
+#game-shell.desktop-aiming {
+  cursor: none;
+}
+
+#game-shell.desktop-aiming button {
+  cursor: pointer;
+}
+
 #scene-canvas,
 #fx-canvas {
   position: absolute;

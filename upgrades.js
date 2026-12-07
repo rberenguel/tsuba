@@ -286,9 +286,11 @@ function pickRandom(arr, excludeIds) {
 export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   const isPreBoss = (waveCleared % 5) === 4;
   const isPostBoss = (waveCleared % 5) === 0;
+  const criticallyWounded = (player.maxStamina ?? 100) < 50;
 
   // Keep pacing brisk & unpredictable: ~25% of non-milestone waves offer nothing at all
-  if (waveCleared > 1 && !isPreBoss && !isPostBoss && Math.random() < 0.25) {
+  // (never skip when critically wounded < 50% health so the heal-vs-power dilemma always fires)
+  if (!criticallyWounded && waveCleared > 1 && !isPreBoss && !isPostBoss && Math.random() < 0.25) {
     return null;
   }
 
@@ -307,6 +309,14 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   const katas = UPGRADE_CATALOG.filter((u) => u.kind === 'kata');
   const overloaded = UPGRADE_CATALOG.filter((u) => u.kind === 'overloaded' && u.slot === 'passive');
   const triage = BY_ID.get('bind_wounds');
+  // "Good" cards for low-HP tension: drawback-free techniques + powerhouse blades (Muramasa & Bokken)
+  const goodCards = UPGRADE_CATALOG.filter(
+    (u) => u.id !== 'bind_wounds' && (
+      (Array.isArray(u.cons) && u.cons.length === 0) ||
+      u.id === 'blade_muramasa' ||
+      u.id === 'blade_bokken'
+    )
+  );
 
   // Blade synergy nudge: holding Bokken boosts Zanshin (Musashi); holding Nodachi boosts Swallow Reversal (Kojirō)
   let synergyCard = null;
@@ -317,6 +327,24 @@ export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   }
 
   const cards = [];
+
+  // Under 50% health: ALWAYS pair Bind Wounds against one strong, tempting "good" card
+  // (drawback-free kata, Muramasa, or Bokken) to force the gamble: heal now or push your luck?
+  if (criticallyWounded) {
+    cards.push(triage);
+    exclude.add(triage.id);
+    if (synergyCard && Math.random() < 0.50) {
+      cards.push(synergyCard);
+      exclude.add(synergyCard.id);
+    } else {
+      const temptation = pickRandom(goodCards, exclude) || pickRandom([...blades, ...overloaded, ...katas], exclude);
+      if (temptation) {
+        cards.push(temptation);
+        exclude.add(temptation.id);
+      }
+    }
+    return cards.length > 0 ? cards : null;
+  }
 
   if (isPreBoss) {
     // Recovery vs power dilemma right before Iaido Master / Kensei / Warlord
