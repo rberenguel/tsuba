@@ -136,6 +136,7 @@ export const ARCHETYPES = {
 };
 
 const MIXED_POOL = ['ronin', 'ronin', 'odachi', 'niten', 'iaido'];
+const ELITE_POOL = ['odachi', 'niten', 'iaido', 'niten', 'iaido', 'odachi'];
 
 // Curated 10-wave progression (pure swordsmanship: Ronin -> Niten -> Odachi -> Iaido -> Bosses -> 2v1 gauntlets)
 export const VICTORY_WAVE = 10;
@@ -189,10 +190,11 @@ function getWaveDefinition(waveNum) {
   // Endless waves 11+: recurring Boss every 5 waves (15, 20, 25...), 2v1 duo squads on regular waves
   if (waveNum % 5 === 0) {
     const cycle = Math.floor((waveNum - 15) / 5) % 3;
+    const bossTierBonus = Math.min(2, Math.floor((waveNum - 15) / 10));
     const bossSpecs = [
-      { id: 'warlord', kanji: '鬼神', archetype: 'odachi', vitals: 3 },
-      { id: 'kensei', kanji: '剣聖', archetype: 'niten', vitals: 4 },
-      { id: 'iaido_master', kanji: '居合', archetype: 'iaido', vitals: 4 }
+      { id: 'warlord', kanji: '鬼神', archetype: 'odachi', vitals: 4 + bossTierBonus },
+      { id: 'kensei', kanji: '剣聖', archetype: 'niten', vitals: 4 + bossTierBonus },
+      { id: 'iaido_master', kanji: '居合', archetype: 'iaido', vitals: 4 + bossTierBonus }
     ];
     const boss = bossSpecs[cycle];
     return {
@@ -210,9 +212,10 @@ function getWaveDefinition(waveNum) {
 
   const extra = Math.min(3, Math.floor((waveNum - 10) / 3));
   const count = 5 + extra;
+  const pool = waveNum >= 15 ? ELITE_POOL : MIXED_POOL;
   const squad = [];
   for (let i = 0; i < count; i++) {
-    squad.push(MIXED_POOL[Math.floor(Math.random() * MIXED_POOL.length)]);
+    squad.push(pool[Math.floor(Math.random() * pool.length)]);
   }
   return {
     wave: waveNum,
@@ -484,17 +487,33 @@ export class CombatEngine {
   }
 
   _difficulty() {
-    // Smooth wave + kill scaling (continues gracefully into Endless Waves 11+)
+    // Smooth wave scaling: Waves 1-10 follow the curated curve, Endless (11+) tightens speed, coordination, & lethality
     const w = this.wave - 1;
+    const endless = Math.max(0, this.wave - VICTORY_WAVE);
+    const eLerp = Math.min(1, endless / 12);
     const bossBoost = this.enemy?.isBoss ? 0.06 : 0;
     const isDuoFight = this._aliveEnemies().length > 1;
+
+    const duoWindup = 1.22 - eLerp * 0.16;
+    const duoAggro = 0.72 + eLerp * 0.16;
+    const duoBlock = 0.62 + eLerp * 0.18;
+    const duoFeint = 0.40 + eLerp * 0.28;
+    const duoCombo = 0.45 + eLerp * 0.27;
+    const duoSpeed = 0.84 + eLerp * 0.12;
+    const endlessWindupMult = Math.max(0.76, 1.0 - endless * 0.02);
+
     return {
-      windupScale: Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * (isDuoFight ? 1.22 : 1.0),
-      aggression: Math.min(0.98, 0.68 + w * 0.025 + bossBoost) * (isDuoFight ? 0.72 : 1.0),
-      blockChance: Math.min(0.62, 0.34 + w * 0.024 + bossBoost) * (isDuoFight ? 0.62 : 1.0),
-      feintChance: (w >= 2 ? Math.min(0.30, (w - 1) * 0.032) : 0) * (isDuoFight ? 0.40 : 1.0),
-      comboChance: Math.min(0.62, 0.22 + w * 0.035) * (isDuoFight ? 0.45 : 1.0),
-      speed: Math.min(3.15, 2.38 + w * 0.065) * (isDuoFight ? 0.84 : 1.0)
+      windupScale: Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * endlessWindupMult * (isDuoFight ? duoWindup : 1.0),
+      aggression: Math.min(0.99, 0.68 + w * 0.025 + bossBoost) * (isDuoFight ? duoAggro : 1.0),
+      blockChance: Math.min(0.62 + eLerp * 0.12, 0.34 + w * 0.024 + bossBoost) * (isDuoFight ? duoBlock : 1.0),
+      feintChance: (w >= 2 ? Math.min(0.30 + eLerp * 0.14, (w - 1) * 0.032) : 0) * (isDuoFight ? duoFeint : 1.0),
+      comboChance: Math.min(0.62 + eLerp * 0.16, 0.22 + w * 0.035) * (isDuoFight ? duoCombo : 1.0),
+      speed: Math.min(3.15 + eLerp * 0.45, 2.38 + w * 0.065) * (isDuoFight ? duoSpeed : 1.0),
+      damageScale: 1.0 + Math.min(1.25, endless * 0.065),
+      recoveryScale: Math.max(0.74, 1.0 - endless * 0.02),
+      globalCooldown: isDuoFight
+        ? Math.max(0.42, 0.72 - endless * 0.024)
+        : Math.max(0.26, 0.40 - endless * 0.012)
     };
   }
 
@@ -649,7 +668,12 @@ export class CombatEngine {
 
   _createEnemy(x, z, archetype = 'ronin', bossSpec = null, flankSide = 1, isDuo = false) {
     const arch = this._getArch(archetype);
-    const maxVitals = bossSpec ? bossSpec.vitals : (arch.vitals || 1);
+    let maxVitals = bossSpec ? bossSpec.vitals : (arch.vitals || 1);
+    // Deeper Endless (Wave 16+): regular warriors have a growing chance to enter as hardened 2-vital veterans
+    if (!bossSpec && maxVitals < 2 && this.wave >= 16) {
+      const vetChance = Math.min(0.45, (this.wave - 15) * 0.06);
+      if (Math.random() < vetChance) maxVitals = 2;
+    }
     const e = {
       id: this._enemySeq++,
       x,
@@ -2273,11 +2297,11 @@ export class CombatEngine {
           this._startEnemyAttack(e, true);
         } else {
           e.state = 'recover';
-          const rec = (arch.recoveryDur || 0.42) + (aliveCount > 1 ? 0.10 : 0);
+          const rec = ((arch.recoveryDur || 0.42) + (aliveCount > 1 ? 0.10 : 0)) * (diff.recoveryScale || 1.0);
           e.stateDur = rec;
           e.stateTimer = rec;
           e.stateT = 0;
-          this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, aliveCount > 1 ? 0.72 : 0.40);
+          this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, diff.globalCooldown);
         }
       }
     } else if (e.state === 'deflect') {
@@ -2481,9 +2505,10 @@ export class CombatEngine {
       }
     }
 
-    // Death by a thousand cuts: every wound permanently bleeds down maxStamina (slightly softer per cut in 2v1)
+    // Death by a thousand cuts: every wound permanently bleeds down maxStamina (ramps up in Endless Waves 11+)
     const baseBleed = this._aliveEnemies().length > 1 ? 18 : 22;
-    const bleed = Math.round(baseBleed * (atk.weight || 1.0));
+    const damageScale = this._difficulty().damageScale || 1.0;
+    const bleed = Math.round(baseBleed * (atk.weight || 1.0) * damageScale);
     const hitDx = p.x - e.x;
     const hitDz = p.z - e.z;
     const hitLen = Math.hypot(hitDx, hitDz) || 1;
