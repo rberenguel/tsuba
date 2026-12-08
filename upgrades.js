@@ -64,7 +64,7 @@ export const BLADE_STATS = {
     zeroParryRecoil: false,
     vitalNorm: 0.145,
     grazeLethal: true,
-    selfBleedOnSwing: 2.4
+    selfBleedOnSwing: 1.0
   },
   bokken: {
     reach: 2.58,

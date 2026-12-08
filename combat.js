@@ -807,9 +807,12 @@ export class CombatEngine {
     if (stroke.power > 0.78 || emptyLungs) {
       this._addFatigue((emptyLungs ? 1.8 : 0.9 + (stroke.power - 0.78) * 1.1) * bs.staminaCostMult);
     }
-    // Only the cursed Muramasa bleeds your maxStamina on swings (normal swings only spend breath!)
+    // Only the cursed Muramasa bleeds your maxStamina on offensive swings (refunded if the swipe parries an attack)
+    p._lastSwingBleed = 0;
     if (bs.selfBleedOnSwing > 0) {
-      p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
+      const nextMax = Math.max(18, p.maxStamina - bs.selfBleedOnSwing);
+      p._lastSwingBleed = Math.max(0, p.maxStamina - nextMax);
+      p.maxStamina = nextMax;
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
     p.staminaRegenDelay = 0.85 + bloodLoss * 0.35 + (emptyLungs ? 0.25 : 0);
@@ -871,7 +874,7 @@ export class CombatEngine {
       this._addFatigue(1.4 * bs.staminaCostMult);
     }
     if (bs.selfBleedOnSwing > 0) {
-      p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
+      p.maxStamina = Math.max(18, p.maxStamina - bs.selfBleedOnSwing);
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
     p.staminaRegenDelay = 0.86 + bloodLoss * 0.30 + (emptyLungs ? 0.24 : 0);
@@ -1068,19 +1071,29 @@ export class CombatEngine {
       (e.state === 'windup' && e.stateT >= sharpWindupT) ||
       (e.state === 'strike' && e.stateT <= 0.65);
 
+    const refundParrySelfBleed = () => {
+      if (p._lastSwingBleed > 0) {
+        p.maxStamina = Math.min(100, p.maxStamina + p._lastSwingBleed);
+        p._lastSwingBleed = 0;
+      }
+    };
+
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
     if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
+      refundParrySelfBleed();
       this._triggerPerfectParry(e);
       return true;
     }
 
     // 2. FORCED SIDE GLANCE: oblique angle, lighter momentum, or slightly off timing — blade skids safely aside, NO stagger!
     if (cross >= 0.50 || isCurvedRedirect || (clashRatio + strafeBonus) >= 0.66) {
+      refundParrySelfBleed();
       this._triggerSideGlance(e);
       return true;
     }
 
     // 3. HEAVY PUSHBACK: head-on clash while overpowered (e.g. retreating / slow swipe into Shomen)
+    refundParrySelfBleed();
     this._triggerHeavyPushback(e);
     return true;
   }
@@ -1313,7 +1326,7 @@ export class CombatEngine {
     p.exhaustedSwing = emptyLungs;
     if (emptyLungs) this._addFatigue(1.2 * bs.staminaCostMult);
     if (bs.selfBleedOnSwing > 0) {
-      p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
+      p.maxStamina = Math.max(18, p.maxStamina - bs.selfBleedOnSwing);
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
     p.staminaRegenDelay = 0.62;
@@ -2405,7 +2418,11 @@ export class CombatEngine {
     const p = this.player;
     this.perfectStreak = 0;
     p.flowActive = false;
-    let bleed = this._hasPassive('glass_edge') ? Math.round(rawBleed * 1.45) : rawBleed;
+    const hasGlassEdge = this._hasPassive('glass_edge');
+    let bleed = hasGlassEdge ? Math.round(rawBleed * 1.45) : rawBleed;
+    // Cap per-hit wound damage so late Endless enemies never instakill from full health (only cursed One Cut instakills)
+    const maxHitBleed = hasGlassEdge ? 65 : 48;
+    bleed = Math.min(maxHitBleed, bleed);
     if (this._hasPassive('one_cut')) {
       bleed = Math.max(bleed, p.maxStamina);
     }
