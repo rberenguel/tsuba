@@ -446,16 +446,15 @@ export function buildBokken({ isPlayer = false } = {}) {
   const group = new THREE.Group();
   const oakTex = getOakWoodTexture();
 
-  // Carved oiled oak wood (continuous grain across hilt & wooden blade)
-  const woodMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc88d58,
+  // Weathered matte hand-carved oak wood (continuous grain across hilt & wooden blade, zero lacquer gloss)
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0xa87446,
     map: oakTex,
-    metalness: 0.04,
-    roughness: 0.54,
-    clearcoat: isPlayer ? 0.32 : 0.18,
-    clearcoatRoughness: 0.34,
-    emissive: 0x2e1808,
-    emissiveIntensity: isPlayer ? 0.24 : 0.10
+    metalness: 0.0,
+    roughness: 0.88,
+    envMapIntensity: 0.22,
+    emissive: 0x1e1006,
+    emissiveIntensity: isPlayer ? 0.12 : 0.05
   });
 
   // Oval-section carved oak handle
@@ -2178,7 +2177,7 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
       uMaskTex: { value: tex },
       uTime: { value: 0.0 },
       uSeed: { value: ((seed & 1023) / 1023) * 10.0 },
-      uOpacity: { value: isBoss ? 0.16 : 0.13 },
+      uOpacity: { value: isBoss ? 0.21 : 0.18 },
       uColor: { value: new THREE.Color(isBoss ? 0xdcb4a4 : 0xb6c4da) }
     },
     vertexShader: `
@@ -3952,11 +3951,13 @@ export class DuelScene {
     const pSlashing = inXR
       ? Boolean(this.xrInput?.blades?.primary?.swinging)
       : (p.action === 'slash' && p.actionT >= (p.chamberFrac || 0.2) && p.actionT < 0.94);
-    const ribbonColor = this.playerBladeId === 'muramasa'
-      ? (p.lungeBoost > 0.25 ? 0xff5436 : 0xe8242c)
-      : this.playerBladeId === 'bokken'
-        ? (p.lungeBoost > 0.25 ? 0xf5d18e : 0xdcb474)
-        : (p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
+    const ribbonColor = p.flowActive
+      ? 0xf5c85c
+      : this.playerBladeId === 'muramasa'
+        ? (p.lungeBoost > 0.25 ? 0xff5436 : 0xe8242c)
+        : this.playerBladeId === 'bokken'
+          ? (p.lungeBoost > 0.25 ? 0xf5d18e : 0xdcb474)
+          : (p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
     this.playerRibbon.sample(this._tmpPBase, this._tmpPTip, pSlashing, ribbonColor);
 
     if (inXR && this.playerBladeId === 'niten' && this.playerOffhandWeapon) {
@@ -4297,15 +4298,6 @@ export class DuelScene {
           ry = dirX * 0.98 * ease;
           rz = 0;
         }
-      } else if (arch === 'iaido') {
-        // Coiled stillness low at the hip with a brief hilt glint before exploding out
-        sx = 0.42;
-        sy = 0.82;
-        sz = -0.14 * ease;
-        rx = 1.18;
-        ry = -0.38;
-        rz = 1.38;
-        glintOpacity = t > 0.58 ? Math.min(0.85, (t - 0.58) * 2.2) : 0;
       } else if (arch === 'odachi') {
         // Heavy towering heave far behind the shoulder
         sx = dirX * 0.72 * ease;
@@ -4586,7 +4578,7 @@ export class DuelScene {
       m.rotation.y = tYaw * 0.45;
       mat.uniforms.uTime.value = this.time + phaseOff;
       const attacking = e.state === 'windup' || e.state === 'strike';
-      const baseOp = rig.isBoss ? (attacking ? 0.24 : 0.16) : (attacking ? 0.20 : 0.13);
+      const baseOp = rig.isBoss ? (attacking ? 0.29 : 0.21) : (attacking ? 0.25 : 0.18);
       const breath = 0.72 + 0.28 * Math.sin(this.time * 1.35 + phaseOff);
       const targetOp = baseOp * breath;
       mat.uniforms.uOpacity.value += (targetOp - mat.uniforms.uOpacity.value) * Math.min(1, dt * 7);

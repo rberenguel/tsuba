@@ -399,7 +399,7 @@ function sampleSmoothSpline(points, stepPx = 3.5) {
         (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
         (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
       );
-      out.push({ x, y, dash: Boolean(p1.dash || p2.dash), speed: segDist });
+      out.push({ x, y, dash: Boolean(p1.dash || p2.dash), flow: Boolean(p1.flow && p2.flow), speed: segDist });
     }
   }
   out.push(points[points.length - 1]);
@@ -701,85 +701,195 @@ function paintCrispBloodDroplets(ctx, x, y, dirX, dirZ, intensity, isPlayer, rng
   ctx.restore();
 }
 
-// Physical razor slice cut right through the dried washi paper & ink where you slashed!
-function drawPaperSlice(ctx, x, y, dirX, dirZ, lethal, isBoss, rng) {
-  const halfLen = isBoss ? (60 + rng() * 18) : lethal ? (40 + rng() * 18) : (22 + rng() * 10);
+// Clean razor katana slice through the dried washi paper & ink (perfect uncontested kills inlaid with kintsugi gold!)
+function drawPaperSlice(ctx, x, y, dirX, dirZ, lethal, isBoss, perfectCut, rng) {
+  const isPerfect = Boolean(lethal && perfectCut);
+  const halfLen = isPerfect
+    ? (isBoss ? (76 + rng() * 14) : (60 + rng() * 14))
+    : isBoss
+      ? (52 + rng() * 12)
+      : lethal
+        ? (34 + rng() * 12)
+        : (16 + rng() * 7);
   const nx = -dirZ;
   const ny = dirX;
   const x0 = x - dirX * halfLen;
   const y0 = y - dirZ * halfLen;
   const x1 = x + dirX * halfLen;
   const y1 = y + dirZ * halfLen;
-  const bow = (rng() - 0.5) * (lethal ? 10 : 5);
+  // Graceful sweeping iai curve on perfect cuts; taut straight razor slit on normal/glancing cuts
+  const bowSign = rng() < 0.5 ? 1 : -1;
+  const bow = isPerfect ? bowSign * (10 + rng() * 6) : (rng() - 0.5) * (lethal ? 5 : 3);
   const mx = x + nx * bow;
   const my = y + ny * bow;
 
   ctx.save();
   ctx.lineCap = 'round';
 
-  // 1. Subtle recessed shadow lip
-  ctx.strokeStyle = `rgba(38, 24, 14, ${lethal ? 0.32 : 0.18})`;
-  ctx.lineWidth = lethal ? 4.4 : 2.6;
+  if (!lethal) {
+    // Subtle, quiet grazing hairline so non-lethal scratches never compete with kills
+    const grazeGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+    grazeGrad.addColorStop(0.0, 'rgba(38, 24, 14, 0)');
+    grazeGrad.addColorStop(0.3, 'rgba(38, 24, 14, 0.32)');
+    grazeGrad.addColorStop(0.7, 'rgba(38, 24, 14, 0.32)');
+    grazeGrad.addColorStop(1.0, 'rgba(38, 24, 14, 0)');
+    ctx.strokeStyle = grazeGrad;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(mx, my, x1, y1);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (isPerfect) {
+    // Perfect Cut (enemy never parried once): slender, needle-tapered kintsugi gold-leaf slit + fine maki-e dust!
+    const traceTaperedArc = (maxHalfW, offN = 0) => {
+      const steps = 18;
+      const topPts = [];
+      const botPts = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const omt = 1 - t;
+        const px = omt * omt * x0 + 2 * omt * t * mx + t * t * x1;
+        const py = omt * omt * y0 + 2 * omt * t * my + t * t * y1;
+        // Local tangent -> perpendicular normal for exact razor taper to 0px needle tips
+        const tx = 2 * omt * (mx - x0) + 2 * t * (x1 - mx);
+        const ty = 2 * omt * (my - y0) + 2 * t * (y1 - my);
+        const tlen = Math.hypot(tx, ty) || 1;
+        const lnx = -ty / tlen;
+        const lny = tx / tlen;
+        const hw = maxHalfW * Math.pow(Math.sin(t * Math.PI), 0.85);
+        topPts.push([px + lnx * (offN + hw), py + lny * (offN + hw)]);
+        botPts.push([px + lnx * (offN - hw), py + lny * (offN - hw)]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(topPts[0][0], topPts[0][1]);
+      for (let i = 1; i <= steps; i++) ctx.lineTo(topPts[i][0], topPts[i][1]);
+      for (let i = steps - 1; i >= 0; i--) ctx.lineTo(botPts[i][0], botPts[i][1]);
+      ctx.closePath();
+    };
+
+    // 1. Crisp dark sumi shadow/slit edge offset cleanly to one side so it frames the gold without covering it!
+    const rimShadow = ctx.createLinearGradient(x0, y0, x1, y1);
+    rimShadow.addColorStop(0.0, 'rgba(20, 12, 7, 0.10)');
+    rimShadow.addColorStop(0.16, 'rgba(18, 11, 6, 0.86)');
+    rimShadow.addColorStop(0.84, 'rgba(18, 11, 6, 0.86)');
+    rimShadow.addColorStop(1.0, 'rgba(20, 12, 7, 0.10)');
+    ctx.fillStyle = rimShadow;
+    traceTaperedArc(1.65, 1.05);
+    ctx.fill();
+
+    // 2. Uncovered slender burnished ochre-gold kintsugi inlay painted cleanly ON TOP (~3.4px center max)
+    const goldBody = ctx.createLinearGradient(x0, y0, x1, y1);
+    goldBody.addColorStop(0.0, 'rgba(182, 118, 16, 0.18)');
+    goldBody.addColorStop(0.14, 'rgba(190, 126, 18, 0.98)');
+    goldBody.addColorStop(0.50, 'rgba(236, 178, 42, 1.0)');
+    goldBody.addColorStop(0.86, 'rgba(190, 126, 18, 0.98)');
+    goldBody.addColorStop(1.0, 'rgba(182, 118, 16, 0.18)');
+    ctx.fillStyle = goldBody;
+    traceTaperedArc(1.75, -0.35);
+    ctx.fill();
+
+    // 3. Hairline metallic gold-leaf sheen along the bright top ridge of the gold vein
+    const goldSheen = ctx.createLinearGradient(x0, y0, x1, y1);
+    goldSheen.addColorStop(0.0, 'rgba(255, 242, 182, 0)');
+    goldSheen.addColorStop(0.22, 'rgba(255, 238, 164, 0.84)');
+    goldSheen.addColorStop(0.50, 'rgba(255, 250, 212, 0.98)');
+    goldSheen.addColorStop(0.78, 'rgba(255, 238, 164, 0.84)');
+    goldSheen.addColorStop(1.0, 'rgba(255, 242, 182, 0)');
+    ctx.fillStyle = goldSheen;
+    traceTaperedArc(0.55, -0.85);
+    ctx.fill();
+
+    // 4. Delicate maki-e gold leaf dust flecks scattered subtly along the arc
+    const flecks = isBoss ? 9 : 6;
+    for (let i = 0; i < flecks; i++) {
+      const t = 0.16 + rng() * 0.68;
+      const omt = 1 - t;
+      const fx = omt * omt * x0 + 2 * omt * t * mx + t * t * x1;
+      const fy = omt * omt * y0 + 2 * omt * t * my + t * t * y1;
+      const spread = (rng() - 0.5) * 12;
+      const gx = fx + nx * spread + (rng() - 0.5) * 3;
+      const gy = fy + ny * spread + (rng() - 0.5) * 3;
+      const gr = 0.8 + rng() * 1.1;
+      ctx.fillStyle = rng() < 0.55
+        ? `rgba(186, 124, 18, ${(0.70 + rng() * 0.25).toFixed(2)})`
+        : `rgba(232, 178, 48, ${(0.65 + rng() * 0.28).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // Contested lethal kill: clean, monochrome sumi & raw-paper razor slit (distinct from gold perfect cuts)
+  const shadGrad = ctx.createLinearGradient(x0, y0, x1, y1);
+  shadGrad.addColorStop(0.0, 'rgba(34, 22, 12, 0)');
+  shadGrad.addColorStop(0.22, 'rgba(34, 22, 12, 0.28)');
+  shadGrad.addColorStop(0.78, 'rgba(34, 22, 12, 0.28)');
+  shadGrad.addColorStop(1.0, 'rgba(34, 22, 12, 0)');
+  ctx.strokeStyle = shadGrad;
+  ctx.lineWidth = 3.6;
   ctx.beginPath();
-  ctx.moveTo(x0 + nx * 1.4, y0 + ny * 1.4);
-  ctx.quadraticCurveTo(mx + nx * 1.6, my + ny * 1.6, x1 + nx * 1.4, y1 + ny * 1.4);
+  ctx.moveTo(x0 + nx * 1.2, y0 + ny * 1.2);
+  ctx.quadraticCurveTo(mx + nx * 1.4, my + ny * 1.4, x1 + nx * 1.2, y1 + ny * 1.2);
   ctx.stroke();
 
-  // 2. Bright raised torn-washi fiber lip exposing pale raw paper through the soaked ink
-  ctx.strokeStyle = `rgba(253, 248, 236, ${lethal ? 0.92 : 0.74})`;
-  ctx.lineWidth = lethal ? 2.5 : 1.5;
+  const paperLip = ctx.createLinearGradient(x0, y0, x1, y1);
+  paperLip.addColorStop(0.0, 'rgba(253, 248, 236, 0)');
+  paperLip.addColorStop(0.18, 'rgba(253, 248, 236, 0.88)');
+  paperLip.addColorStop(0.82, 'rgba(253, 248, 236, 0.88)');
+  paperLip.addColorStop(1.0, 'rgba(253, 248, 236, 0)');
+  ctx.strokeStyle = paperLip;
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.moveTo(x0 - nx * 1.4, y0 - ny * 1.4);
-  ctx.quadraticCurveTo(mx - nx * 1.6, my - ny * 1.6, x1 - nx * 1.4, y1 - ny * 1.4);
+  ctx.moveTo(x0 - nx * 1.2, y0 - ny * 1.2);
+  ctx.quadraticCurveTo(mx - nx * 1.4, my - ny * 1.4, x1 - nx * 1.2, y1 - ny * 1.2);
   ctx.stroke();
 
-  // 3. Razor-sharp dark inner fissure slit
   const slitGrad = ctx.createLinearGradient(x0, y0, x1, y1);
-  slitGrad.addColorStop(0.0, 'rgba(32, 20, 12, 0)');
-  slitGrad.addColorStop(0.18, `rgba(24, 15, 10, ${lethal ? 0.92 : 0.72})`);
-  slitGrad.addColorStop(0.82, `rgba(24, 15, 10, ${lethal ? 0.92 : 0.72})`);
-  slitGrad.addColorStop(1.0, 'rgba(32, 20, 12, 0)');
+  slitGrad.addColorStop(0.0, 'rgba(26, 16, 10, 0)');
+  slitGrad.addColorStop(0.16, 'rgba(22, 14, 9, 0.94)');
+  slitGrad.addColorStop(0.84, 'rgba(22, 14, 9, 0.94)');
+  slitGrad.addColorStop(1.0, 'rgba(26, 16, 10, 0)');
   ctx.strokeStyle = slitGrad;
-  ctx.lineWidth = lethal ? 1.8 : 1.1;
+  ctx.lineWidth = 1.55;
   ctx.beginPath();
   ctx.moveTo(x0, y0);
   ctx.quadraticCurveTo(mx, my, x1, y1);
   ctx.stroke();
-
-  // 4. Delicate torn kozo paper fibers lifting off the slit edge
-  const fibers = lethal ? 10 : 4;
-  for (let i = 0; i < fibers; i++) {
-    const t = 0.14 + rng() * 0.72;
-    const omt = 1 - t;
-    const fx = omt * omt * x0 + 2 * omt * t * mx + t * t * x1;
-    const fy = omt * omt * y0 + 2 * omt * t * my + t * t * y1;
-    const side = rng() < 0.5 ? 1 : -1;
-    const flen = 3.2 + rng() * 6.8;
-    ctx.strokeStyle = 'rgba(253, 248, 236, 0.80)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(fx + (nx * side + (rng() - 0.5) * 0.7) * flen, fy + (ny * side + (rng() - 0.5) * 0.7) * flen);
-    ctx.stroke();
-  }
 
   ctx.restore();
 }
 
 function drawParrySpark(ctx, x, y, rng) {
   ctx.save();
-  const rays = 3 + Math.floor(rng() * 3);
+  ctx.lineCap = 'round';
+  const rays = 4 + Math.floor(rng() * 2);
+  const baseA = rng() * Math.PI * 2;
   for (let i = 0; i < rays; i++) {
-    const a = rng() * Math.PI * 2;
-    const d0 = 3 + rng() * 4;
-    const d1 = d0 + 6 + rng() * 14;
-    ctx.strokeStyle = `rgba(176, 124, 34, ${(0.44 + rng() * 0.36).toFixed(3)})`;
-    ctx.lineWidth = 1.0 + rng() * 1.1;
+    // Evenly spaced with slight organic jitter so it reads immediately as a steel-on-steel clash spark
+    const a = baseA + (i / rays) * Math.PI * 2 + (rng() - 0.5) * 0.45;
+    const d0 = 2.0 + rng() * 2.2;
+    const d1 = d0 + 4.5 + rng() * 9.5;
+    ctx.strokeStyle = i % 2 === 0
+      ? `rgba(68, 84, 108, ${(0.58 + rng() * 0.28).toFixed(3)})`
+      : `rgba(98, 114, 134, ${(0.48 + rng() * 0.28).toFixed(3)})`;
+    ctx.lineWidth = 0.9 + rng() * 0.9;
     ctx.beginPath();
     ctx.moveTo(x + Math.cos(a) * d0, y + Math.sin(a) * d0);
     ctx.lineTo(x + Math.cos(a) * d1, y + Math.sin(a) * d1);
     ctx.stroke();
   }
+  // Tiny tempered-steel clash pinpoint at center
+  ctx.fillStyle = 'rgba(72, 88, 112, 0.78)';
+  ctx.beginPath();
+  ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
@@ -919,6 +1029,11 @@ export function getVictorySeals(combat) {
   // Aiuchi (Mutual Strike): Killed an enemy at the exact same moment you fell!
   if (combat?.aiuchiEarned) {
     seals.push({ id: 'aiuchi', kanji: '相討', label: 'AIUCHI', shape: 'cartouche', color: '#7a1622', inverted: true });
+  }
+
+  // Flow (Unobstructed): 5 consecutive uncontested kills without an enemy parrying once
+  if (combat?.flowSealEarned || (combat?.bestPerfectStreak || 0) >= 5) {
+    seals.push({ id: 'flow', kanji: '無碍', label: 'FLOW', shape: 'oval', color: '#a87618', inverted: true });
   }
 
   return seals;
@@ -1144,7 +1259,8 @@ export function renderRunScroll(combat, quote = '') {
   const toCanvas = (pt) => ({
     x: cx + pt.x * scale,
     y: cy + pt.z * scale,
-    dash: Boolean(pt.dash)
+    dash: Boolean(pt.dash),
+    flow: Boolean(pt.flow)
   });
 
   // 2. Physical Xuan-paper wet capillary diffusion & optical pigment absorption (360 x 450 grid)
@@ -1264,6 +1380,33 @@ export function renderRunScroll(combat, quote = '') {
       ageMin: playerAgeMin,
       ageMax: 1.0
     }, rng);
+
+    // Whisper-thin burnished gold kintsugi thread linking footsteps taken during a 3+ uncontested kill Flow streak
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    let inRun = false;
+    ctx.beginPath();
+    for (let i = 1; i < smoothPlayer.length; i++) {
+      const prev = smoothPlayer[i - 1];
+      const cur = smoothPlayer[i];
+      if (cur.flow && prev.flow) {
+        if (!inRun) {
+          ctx.moveTo(prev.x, prev.y);
+          inRun = true;
+        }
+        ctx.lineTo(cur.x, cur.y);
+      } else {
+        inRun = false;
+      }
+    }
+    ctx.strokeStyle = 'rgba(198, 140, 26, 0.56)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(252, 232, 164, 0.48)';
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    ctx.restore();
   }
 
   // 4. Arterial crimson blood wash + crisp directional spray droplets layered CLEANLY ABOVE the dried movement ink!
@@ -1289,10 +1432,10 @@ export function renderRunScroll(combat, quote = '') {
     drawParrySpark(ctx, p.x, p.y, rng);
   }
 
-  // 6. Physical razor slices cut right through the dried paper & soaked ink
+  // 6. Physical razor slices cut right through the dried paper & soaked ink (kintsugi gold bevel on perfect unparried kills!)
   for (const sl of (trace.slashes || [])) {
     const p = toCanvas(sl);
-    drawPaperSlice(ctx, p.x, p.y, sl.dirX || 1, sl.dirZ || 0, Boolean(sl.lethal), Boolean(sl.isBoss), rng);
+    drawPaperSlice(ctx, p.x, p.y, sl.dirX || 1, sl.dirZ || 0, Boolean(sl.lethal), Boolean(sl.isBoss), Boolean(sl.perfectCut), rng);
   }
 
   // 7. Minimalist Japanese Colophon & Vermilion Hanko Seal

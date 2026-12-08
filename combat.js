@@ -39,12 +39,12 @@ const NITEN_OFFHAND_ATTACKS = [
   { name: 'Wakizashi Cross L', angle: Math.PI - 0.06, windup: 0.44, strike: 0.18, reach: 2.05, weight: 0.78, isThrust: false, offhand: true, lungeSpeed: 2.7 }
 ];
 
-// Disciplined draw-cuts without dash-lunge (compensated with higher vitals/HP on Iaido duelists & bosses)
+// Disciplined master cuts without flare or dash-lunge (compensated with higher vitals/HP)
 const IAIDO_ATTACKS = [
-  { name: 'Iai Kesa', angle: Math.PI * 0.24, windup: 0.54, strike: 0.21, reach: 2.62, weight: 1.18, isThrust: false, lungeSpeed: 2.2 },
-  { name: 'Iai Gyaku-Kesa', angle: Math.PI * 0.76, windup: 0.54, strike: 0.21, reach: 2.62, weight: 1.18, isThrust: false, lungeSpeed: 2.2 },
-  { name: 'Iai Yoko R', angle: 0.03, windup: 0.53, strike: 0.21, reach: 2.58, weight: 1.14, isThrust: false, lungeSpeed: 2.2 },
-  { name: 'Iai Yoko L', angle: Math.PI - 0.03, windup: 0.53, strike: 0.21, reach: 2.58, weight: 1.14, isThrust: false, lungeSpeed: 2.2 }
+  { name: 'Iai Kesa', angle: Math.PI * 0.24, windup: 0.56, strike: 0.21, reach: 2.58, weight: 1.16, isThrust: false, lungeSpeed: 1.1 },
+  { name: 'Iai Gyaku-Kesa', angle: Math.PI * 0.76, windup: 0.56, strike: 0.21, reach: 2.58, weight: 1.16, isThrust: false, lungeSpeed: 1.1 },
+  { name: 'Iai Yoko R', angle: 0.03, windup: 0.55, strike: 0.21, reach: 2.54, weight: 1.12, isThrust: false, lungeSpeed: 1.1 },
+  { name: 'Iai Yoko L', angle: Math.PI - 0.03, windup: 0.55, strike: 0.21, reach: 2.54, weight: 1.12, isThrust: false, lungeSpeed: 1.1 }
 ];
 
 export const ARCHETYPES = {
@@ -119,19 +119,19 @@ export const ARCHETYPES = {
   iaido: {
     attacks: IAIDO_ATTACKS,
     vitals: 2,
-    preferredMin: 1.78,
-    preferredMax: 2.38,
-    attackRange: 3.15,
+    preferredMin: 1.72,
+    preferredMax: 2.32,
+    attackRange: 3.10,
     minReach: 0,
-    recoveryDur: 0.62,
-    retreatScale: 0.36,
+    recoveryDur: 0.56,
+    retreatScale: 0.38,
     speedScale: 0.98,
-    stances: ['iaido'],
-    defaultStance: 'iaido',
-    comboChanceScale: 0.25,
-    feintChanceScale: 0.0,
-    blockScale: 0.78,
-    idlePauseAdd: 0.24
+    stances: ['chudan', 'jodan', 'hasso', 'waki'],
+    defaultStance: 'chudan',
+    comboChanceScale: 0.35,
+    feintChanceScale: 0.25,
+    blockScale: 0.85,
+    idlePauseAdd: 0.10
   }
 };
 
@@ -312,6 +312,9 @@ export class CombatEngine {
     this.victorySnapshot = null;
     this.breezeEarned = false;
     this.aiuchiEarned = false;
+    this.flowSealEarned = false;
+    this.perfectStreak = 0;
+    this.bestPerfectStreak = 0;
     this.lastKillElapsed = -99;
     this.elapsed = 0;
     this.hitStop = 0;
@@ -360,6 +363,7 @@ export class CombatEngine {
       stamina: 100,
       maxStamina: 100, // Permanently drops with wounds (blood loss)
       fatigue: 0,      // Separate temporary tiredness from hard swings & dashes (cleared by Resting between waves)
+      flowActive: false, // True while sustaining a 3+ consecutive uncontested kill streak (連斬)
       staminaRegenDelay: 0,
       action: 'idle', // idle | slash | thrust | parryRecoil
       actionT: 0,
@@ -434,6 +438,11 @@ export class CombatEngine {
       } else if (up.slot === 'passive') {
         if (!p.build.passives.includes(up.id)) {
           p.build.passives.push(up.id);
+        }
+        // Cursed One Cut trades pure-swordsmanship Flow mastery for unstoppable guard-piercing cuts
+        if (up.id === 'one_cut') {
+          this.perfectStreak = 0;
+          p.flowActive = false;
         }
       } else if (up.id === 'bind_wounds') {
         this.stats.usedBindWounds = true;
@@ -608,13 +617,13 @@ export class CombatEngine {
     }
     this.enemy = this.enemies[0];
 
-    // Array remaining warriors in this wave along the courtyard perimeter
+    // Array remaining non-active warriors cleanly OUTSIDE the golden dueling ring (r = 7.2..7.42m)
     const rest = squad.slice(activeCount);
     const spread = this.waveDef.flankSpread || 1.3;
     for (let i = 0; i < rest.length; i++) {
       const t = rest.length === 1 ? 0 : (i / (rest.length - 1)) - 0.5;
       const a = baseAngle + t * spread;
-      const r = isInitial ? 5.2 : (5.3 + Math.abs(t) * 0.85);
+      const r = 8.15 + Math.abs(t) * 0.55;
       const archetype = rest[i];
       const arch = this._getArch(archetype);
       this.waitingLine.push({
@@ -648,6 +657,8 @@ export class CombatEngine {
       vx: 0,
       vz: 0,
       wounds: 0,
+      deflectCount: 0,
+      enteredRing: Math.hypot(x, z) <= ARENA_RADIUS,
       archetype,
       isBoss: Boolean(bossSpec),
       isDuo: Boolean(isDuo),
@@ -716,11 +727,19 @@ export class CombatEngine {
   playerSlash(stroke) {
     if (!this.active || this.finished || this.paused) return;
     const p = this.player;
+    // Swallow Reversal (Tsubame-Gaeshi): reversing your swipe right after an enemy blocks your cut
+    // instantly cancels parryRecoil and snaps straight back through their guard!
+    const canSwallowNow = Boolean(
+      this._hasPassive('swallow_reversal') &&
+      p.swallowTimer > 0 &&
+      Math.cos(stroke.angle - p.swallowAngle) < -0.15
+    );
     // Buffer swipes made during late follow-through instead of silently dropping mobile touches!
-    if ((p.action === 'slash' && p.actionT < 0.80) ||
-        (p.action === 'thrust' && p.actionT < 0.78) ||
-        (p.action === 'parryRecoil' && p.actionT < 0.74)) {
-      if (p.actionT >= 0.42) {
+    if (!(canSwallowNow && p.action === 'parryRecoil') &&
+        ((p.action === 'slash' && p.actionT < 0.80) ||
+         (p.action === 'thrust' && p.actionT < 0.78) ||
+         (p.action === 'parryRecoil' && p.actionT < 0.74))) {
+      if (p.actionT >= 0.42 || (canSwallowNow && p.action === 'slash' && p.actionT >= 0.25)) {
         p.queuedSlash = stroke;
       }
       return;
@@ -743,15 +762,18 @@ export class CombatEngine {
     const cleaveMult = this._hasPassive('glass_edge') ? 0.76 : 1.0;
     const emptyDrag = emptyLungs ? 1.26 : 1.0;
 
-    // Real travel time: Mushin zeroes out chamber time right after a clean parry!
+    // Real travel time: Mushin or Swallow Reversal zeroes out chamber time for an instant counter-cut!
     let chamberTime;
-    if (p.build.mushinReady) {
+    if (canSwallowNow) {
+      chamberTime = 0.02;
+    } else if (p.build.mushinReady) {
       chamberTime = 0.015;
       p.build.mushinReady = false;
     } else {
       chamberTime = Math.min(0.30, (0.04 + chamberDist * 0.11) * chamberMult) * (1 + strain * 0.45) * emptyDrag;
     }
-    const cleaveTime = Math.max(0.18, Math.min(0.42, (0.34 - stroke.power * 0.05 + cutDist * 0.04) * cleaveMult)) * (1 + strain * 0.42) * emptyDrag;
+    const swallowSpeed = canSwallowNow ? 0.80 : 1.0;
+    const cleaveTime = Math.max(0.16, Math.min(0.42, (0.34 - stroke.power * 0.05 + cutDist * 0.04) * cleaveMult * swallowSpeed)) * (1 + strain * 0.42) * emptyDrag;
 
     const costMult = bs.staminaCostMult;
     const cost = (11 + stroke.power * 15 + chamberDist * 5.5) * costMult;
@@ -779,7 +801,7 @@ export class CombatEngine {
     p.slashPower = (stroke.power + p.lungeBoost * 0.45) * (1 - strain * 0.48);
     p.slashCurvature = stroke.curvature || 0;
     // Swallow Reversal (Tsubame-Gaeshi): swiping back right after an enemy blocks your cut breaks their guard!
-    if (this._hasPassive('swallow_reversal') && p.swallowTimer > 0 && Math.cos(stroke.angle - p.swallowAngle) < -0.25) {
+    if (canSwallowNow) {
       p.isSwallowCut = true;
       p.swallowTimer = 0;
     } else {
@@ -1340,8 +1362,8 @@ export class CombatEngine {
         const next = this.waitingLine.splice(bestIdx, 1)[0];
         let spawnX = next.x;
         let spawnZ = next.z;
-        // If even the farthest rim warrior ended up close (e.g., player fought near their rim), place them on the far opposite edge!
-        if (bestDist < 5.2) {
+        // If even the farthest waiting warrior ended up close (e.g., player fought near their rim), step them in from outside the far opposite edge!
+        if (bestDist < 5.6) {
           const pDist = Math.hypot(this.player.x, this.player.z);
           let farAngle;
           if (pDist > 0.25) {
@@ -1349,7 +1371,7 @@ export class CombatEngine {
           } else {
             farAngle = Math.atan2(next.z - this.player.z, next.x - this.player.x);
           }
-          const farR = ARENA_RADIUS - 0.65;
+          const farR = 8.0;
           spawnX = Math.cos(farAngle) * farR;
           spawnZ = Math.sin(farAngle) * farR;
         }
@@ -1401,7 +1423,7 @@ export class CombatEngine {
         const pp = this.runTrace.playerPath;
         const lastP = pp[pp.length - 1];
         if (!lastP || Math.hypot(p.x - lastP.x, p.z - lastP.z) >= 0.16) {
-          pp.push({ x: p.x, z: p.z, dash: p.dashTimer > 0 });
+          pp.push({ x: p.x, z: p.z, dash: p.dashTimer > 0, flow: Boolean(p.flowActive) });
         }
         for (const e of this.enemies) {
           if (!e || e.state === 'defeated' || !e._trace) continue;
@@ -1705,10 +1727,12 @@ export class CombatEngine {
 
     const exhausted = Boolean(p.exhaustedSwing);
     const isThrust = p.action === 'thrust';
-    const isSwallow = Boolean(p.isSwallowCut && !isThrust && !exhausted);
-    const isOneCut = Boolean(this._hasPassive('one_cut') && !isThrust && !exhausted);
-    p.isSwallowCut = false;
     const thrustIntoAttack = isThrust && (e.state === 'windup' || e.state === 'strike');
+    const isSwallow = Boolean(p.isSwallowCut && !isThrust);
+    // One Cut (一太刀): slashes ALWAYS cut straight through enemy guards (even low breath), and thrusts pierce passive guards too
+    const isOneCut = Boolean(this._hasPassive('one_cut') && !thrustIntoAttack);
+    const piercedGuardWithOneCut = isOneCut && this._enemyGuardCovers(p, e) && e.state === 'idle';
+    p.isSwallowCut = false;
     const enemyVulnerable =
       isSwallow ||
       isOneCut ||
@@ -1763,6 +1787,10 @@ export class CombatEngine {
       if (Math.random() < parryProb) {
         const cleanRead = exhausted || covered || e.repeatCount >= 1 || kenseiAdapted || isThrust;
         e.deflectStreak = (e.deflectStreak || 0) + 1;
+        e.deflectCount = (e.deflectCount || 0) + 1;
+        // Getting deflected breaks your uncontested perfect-cut flow streak
+        this.perfectStreak = 0;
+        p.flowActive = false;
 
         if (!thrustIntoAttack) {
           e.state = 'deflect';
@@ -1779,7 +1807,7 @@ export class CombatEngine {
 
         // Getting cleanly deflected jars your wrists slightly (poking into an active swing fails to halt it!)
         if (!isThrust && this._hasPassive('swallow_reversal')) {
-          p.swallowTimer = 0.92;
+          p.swallowTimer = 1.25;
           p.swallowAngle = p.slashAngle;
         }
         p.stamina = Math.max(0, p.stamina - (isThrust ? 7 : 4));
@@ -1895,11 +1923,43 @@ export class CombatEngine {
     }
 
     // Lethal cut — samurai bisects along your exact slashAngle, blood pools, blade stays planted
+    // Cursed One Cut disables pure-swordsmanship Perfect Cuts & Flow State
+    const isPerfectCut = !this._hasPassive('one_cut') && (e.deflectCount || 0) === 0;
     e.vitals = 0;
     e.state = 'defeated';
     this.kills += 1;
     this.lastKillElapsed = this.elapsed;
     p.bladeBlood = Math.min(1, p.bladeBlood + 0.55);
+
+    // Track consecutive uncontested kill streak (Flow State at 3+, Flow Collector Seal at 5+)
+    let triggeredFlow = false;
+    let triggeredFlowSeal = false;
+    if (isPerfectCut) {
+      this.perfectStreak += 1;
+      if (this.perfectStreak > this.bestPerfectStreak) this.bestPerfectStreak = this.perfectStreak;
+      if (this.perfectStreak >= 3) {
+        p.flowActive = true;
+        if (this.perfectStreak % 3 === 0) {
+          // Every 3 consecutive uncontested kills: clear fatigue, refill breath, and earn +8% wound recovery
+          p.fatigue = 0;
+          p.maxStamina = Math.min(100, p.maxStamina + 8);
+          p.stamina = this._breathCap();
+          triggeredFlow = true;
+        } else {
+          // Sustain momentum while in flow: shave a touch of tiredness and top off current breath
+          p.fatigue = Math.max(0, (p.fatigue || 0) - 8);
+          p.stamina = this._breathCap();
+        }
+        if (this.perfectStreak === 5 && !this.flowSealEarned) {
+          this.flowSealEarned = true;
+          triggeredFlowSeal = true;
+        }
+      }
+    } else {
+      this.perfectStreak = 0;
+      p.flowActive = false;
+    }
+
     // Felling a rival restores wound blood (+10% in 2v1 duo, +5% in 1v1)
     const killHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 10 : 5;
     p.maxStamina = Math.min(100, p.maxStamina + killHeal);
@@ -1907,12 +1967,26 @@ export class CombatEngine {
     this.hitStop = isRiposte ? 0.075 : 0.055;
     this.cameraShake = isRiposte ? 0.72 : 0.48;
     if (this.runTrace) {
-      this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: true, isBoss: Boolean(e.isBoss) });
+      this.runTrace.slashes.push({
+        x: e.x, z: e.z, dirX: cutX, dirZ: cutZ,
+        lethal: true,
+        isBoss: Boolean(e.isBoss),
+        perfectCut: isPerfectCut
+      });
       this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: e.isBoss ? 1.55 : 1.15, isPlayer: false });
     }
     this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
-    if (isSwallow) {
+    if (triggeredFlow || triggeredFlowSeal) {
+      this.cb.onFlowState?.(this.perfectStreak);
+    }
+    if (triggeredFlowSeal) {
+      this.cb.onCallout?.('無碍', 'gold');
+    } else if (triggeredFlow) {
+      this.cb.onCallout?.('連斬', 'gold');
+    } else if (isSwallow) {
       this.cb.onCallout?.('燕', 'gold');
+    } else if (piercedGuardWithOneCut) {
+      this.cb.onCallout?.('一', 'gold');
     }
 
     // Zanshin (Killing Presence): felling a rival shocks & briefly staggers nearby rivals in 2v1!
@@ -1968,7 +2042,9 @@ export class CombatEngine {
       this.fallenBlades.shift();
     }
 
-    this.cb.onCallout?.('斬', 'gold');
+    if (!triggeredFlow && !triggeredFlowSeal && !isSwallow && !piercedGuardWithOneCut) {
+      this.cb.onCallout?.('斬', 'gold');
+    }
 
     const remainingAlive = this._aliveEnemies();
     if (remainingAlive.length > 0) {
@@ -2116,10 +2192,6 @@ export class CombatEngine {
       } else if (insideDeadZone) {
         moveFwd = -(arch.retreatScale || 0.62);
         strafeMult = 0.35;
-      } else if (e.archetype === 'iaido' && dist <= arch.preferredMax + 0.25 && dist >= arch.preferredMin - 0.15) {
-        // Iaido duelist freezes in eerie stillness right at draw range before exploding into a cut
-        moveFwd = 0.04;
-        strafeMult = 0.12;
       } else if (dist > arch.preferredMax) {
         moveFwd = hunting ? 1.24 : 1.0;
       } else if (dist < arch.preferredMin) {
@@ -2132,7 +2204,7 @@ export class CombatEngine {
       e.vx += ((fwdX * moveFwd * spd + rightX * strafeSign * spd * strafeMult) - e.vx) * Math.min(1, dt * 6);
       e.vz += ((fwdZ * moveFwd * spd + rightZ * strafeSign * spd * strafeMult) - e.vz) * Math.min(1, dt * 6);
 
-      if (hunting && !insideDeadZone && !isFlanker && e.archetype !== 'iaido') e.stateTimer -= dt * 0.35;
+      if (hunting && !insideDeadZone && !isFlanker) e.stateTimer -= dt * 0.35;
 
       // Coordinated attack token: never launch two frame-identical simultaneous cuts!
       const canAttack = !otherAttacking && this.attackCooldownGlobal <= 0 && !blockedByAlly && !insideDeadZone;
@@ -2143,13 +2215,11 @@ export class CombatEngine {
       e.stateTimer -= dt;
       e.stateT = 1 - Math.max(0, e.stateTimer / e.stateDur);
 
-      let press = dist > 1.9 ? 1.5 : 0.2;
+      let press = dist > 1.9 ? 1.3 : 0.2;
       if (e.archetype === 'yari') {
         press = dist > 2.8 ? 1.0 : dist < 2.2 ? -0.35 : 0.1;
-      } else if (e.archetype === 'iaido') {
-        press = 0.12; // coiled stillness until the instant draw-lunge
       } else if (e.archetype === 'odachi') {
-        press = dist > 2.4 ? 1.1 : 0.15;
+        press = dist > 2.4 ? 1.0 : 0.15;
       }
       e.vx += (fwdX * press - e.vx) * Math.min(1, dt * 7);
       e.vz += (fwdZ * press - e.vz) * Math.min(1, dt * 7);
@@ -2174,7 +2244,7 @@ export class CombatEngine {
         e.stateT = 0;
         e.strikeStartDist = dist;
         e.attackResolved = false;
-        const lunge = e.currentAttack.lungeSpeed ?? (e.currentAttack.isThrust ? 2.5 : 2.2);
+        const lunge = Math.min(1.6, e.currentAttack.lungeSpeed ?? (e.currentAttack.isThrust ? 1.6 : 1.25));
         e.vx = fwdX * lunge;
         e.vz = fwdZ * lunge;
         this.cb.onEnemySwing?.();
@@ -2303,6 +2373,8 @@ export class CombatEngine {
 
   _applyPlayerDamage(rawBleed, dirX, dirZ, angleForFall = 0) {
     const p = this.player;
+    this.perfectStreak = 0;
+    p.flowActive = false;
     let bleed = this._hasPassive('glass_edge') ? Math.round(rawBleed * 1.45) : rawBleed;
     if (this._hasPassive('one_cut')) {
       bleed = Math.max(bleed, p.maxStamina);
@@ -2452,12 +2524,22 @@ export class CombatEngine {
       }
     }
 
-    // 3. Keep everyone inside the dueling ring
-    for (const f of [p, ...alive]) {
-      const r = Math.hypot(f.x, f.z);
-      if (r > ARENA_RADIUS) {
-        f.x = (f.x / r) * ARENA_RADIUS;
-        f.z = (f.z / r) * ARENA_RADIUS;
+    // 3. Keep player inside the dueling ring; let entering enemies stride smoothly across the border before locking them inside
+    const pr = Math.hypot(p.x, p.z);
+    if (pr > ARENA_RADIUS) {
+      p.x = (p.x / pr) * ARENA_RADIUS;
+      p.z = (p.z / pr) * ARENA_RADIUS;
+    }
+    for (const e of alive) {
+      const r = Math.hypot(e.x, e.z);
+      if (r <= ARENA_RADIUS) {
+        e.enteredRing = true;
+      } else if (e.enteredRing) {
+        e.x = (e.x / r) * ARENA_RADIUS;
+        e.z = (e.z / r) * ARENA_RADIUS;
+      } else if (r > 8.9) {
+        e.x = (e.x / r) * 8.9;
+        e.z = (e.z / r) * 8.9;
       }
     }
   }

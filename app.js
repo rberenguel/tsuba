@@ -206,6 +206,10 @@ const combat = new CombatEngine({
   onEnemyGlint() {
     sound.playGlint();
   },
+  onFlowState() {
+    sound.playGlint();
+    vibrate([16, 22, 16]);
+  },
   onDash() {
     sound.playDash();
     vibrate(14);
@@ -1043,9 +1047,11 @@ function drawFxOverlay(dt, now) {
       const age = (now - b.t) / 170;
       const fade = Math.max(0, 1 - age);
       const frac = i / trail.length;
-      fxCtx.strokeStyle = combat.player.lungeBoost > 0.3
-        ? `rgba(255, 218, 128, ${fade * 0.9})`
-        : `rgba(244, 248, 255, ${fade * 0.85})`;
+      fxCtx.strokeStyle = combat.player.flowActive
+        ? `rgba(248, 204, 84, ${fade * 0.94})`
+        : combat.player.lungeBoost > 0.3
+          ? `rgba(255, 218, 128, ${fade * 0.9})`
+          : `rgba(244, 248, 255, ${fade * 0.85})`;
       fxCtx.lineWidth = Math.max(1.5, frac * 9.5 * fade);
       fxCtx.beginPath();
       fxCtx.moveTo(a.x, a.y);
