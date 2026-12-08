@@ -1960,10 +1960,16 @@ export class CombatEngine {
       p.flowActive = false;
     }
 
-    // Felling a rival restores wound blood (+10% in 2v1 duo, +5% in 1v1)
-    const killHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 10 : 5;
-    p.maxStamina = Math.min(100, p.maxStamina + killHeal);
-    p.stamina = Math.min(this._breathCap(), p.stamina + killHeal);
+    // Felling a rival restores wound blood (+8% in 2v1, +5% in 1v1), decaying smoothly into Endless (0% from Wave 15+)
+    const baseKillHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 8 : 5;
+    const endlessDecay = this.wave <= VICTORY_WAVE
+      ? 1
+      : Math.max(0, 1 - (this.wave - VICTORY_WAVE) * 0.2);
+    const killHeal = Math.round(baseKillHeal * endlessDecay);
+    if (killHeal > 0) {
+      p.maxStamina = Math.min(100, p.maxStamina + killHeal);
+    }
+    p.stamina = Math.min(this._breathCap(), p.stamina + Math.max(4, killHeal));
     this.hitStop = isRiposte ? 0.075 : 0.055;
     this.cameraShake = isRiposte ? 0.72 : 0.48;
     if (this.runTrace) {
