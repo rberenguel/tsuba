@@ -141,6 +141,69 @@ const ELITE_POOL = ['odachi', 'niten', 'iaido', 'niten', 'iaido', 'odachi'];
 // Curated 10-wave progression (pure swordsmanship: Ronin -> Niten -> Odachi -> Iaido -> Bosses -> 2v1 gauntlets)
 export const VICTORY_WAVE = 10;
 
+export const DIFFICULTY_LEVELS = {
+  normal: {
+    id: 'normal',
+    kanji: '浪人',
+    label: 'Ronin',
+    windupMult: 1.0,
+    speedMult: 1.0,
+    recoveryMult: 1.0,
+    cooldownMult: 1.0,
+    aggroAdd: 0,
+    blockAdd: 0,
+    feintAdd: 0,
+    comboAdd: 0,
+    damageMult: 1.0,
+    maxHitCap: 48,
+    maxHitGlassCap: 65,
+    killHealMult: 1.0,
+    bossVitalBonus: 0,
+    vetWave: 16,
+    vetBaseChance: 0.06
+  },
+  master: {
+    id: 'master',
+    kanji: '達人',
+    label: 'Master',
+    windupMult: 0.86,
+    speedMult: 1.10,
+    recoveryMult: 0.86,
+    cooldownMult: 0.85,
+    aggroAdd: 0.08,
+    blockAdd: 0.07,
+    feintAdd: 0.07,
+    comboAdd: 0.08,
+    damageMult: 1.20,
+    maxHitCap: 54,
+    maxHitGlassCap: 70,
+    killHealMult: 0.50,
+    bossVitalBonus: 1,
+    vetWave: 11,
+    vetBaseChance: 0.16
+  },
+  kensei: {
+    id: 'kensei',
+    kanji: '剣聖',
+    label: 'Kensei',
+    windupMult: 0.76,
+    speedMult: 1.18,
+    recoveryMult: 0.78,
+    cooldownMult: 0.72,
+    aggroAdd: 0.14,
+    blockAdd: 0.13,
+    feintAdd: 0.14,
+    comboAdd: 0.14,
+    damageMult: 1.42,
+    maxHitCap: 62,
+    maxHitGlassCap: 76,
+    killHealMult: 0,
+    bossVitalBonus: 1,
+    vetWave: 6,
+    vetBaseChance: 0.28
+  }
+};
+
 const WAVE_DEFS = [
   // Wave 1: Katana fundamentals
   { wave: 1, kanji: '壱', squad: ['ronin', 'ronin', 'ronin'], maxActive: 1, stepInDelay: 0.55, kunaiInterval: 0, flankSpread: 1.2 },
@@ -269,9 +332,22 @@ export class CombatEngine {
   constructor(callbacks) {
     this.cb = callbacks;
     this._duoOverride = null;
+    this._diffOverride = null;
     this.xrMode = false;
     this.xrHeadYaw = Math.PI;
     this.reset();
+  }
+
+  _readDiffParam() {
+    try {
+      const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
+      const params = new URLSearchParams(search);
+      const raw = (params.get('diff') || params.get('difficulty') || '').trim().toLowerCase();
+      if (raw && Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, raw)) {
+        return raw;
+      }
+    } catch (_) {}
+    return 'normal';
   }
 
   _readDuoParam() {
@@ -306,9 +382,20 @@ export class CombatEngine {
     this.duoMode = this._duoOverride;
   }
 
+  setDifficulty(level) {
+    const id = Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, level) ? level : 'normal';
+    this._diffOverride = id;
+    this.difficulty = id;
+  }
+
+  _diffSpec() {
+    return DIFFICULTY_LEVELS[this.difficulty] || DIFFICULTY_LEVELS.normal;
+  }
+
   reset() {
     clearTimeout(this._endTimer);
     this.duoMode = this._duoOverride !== null ? this._duoOverride : this._readDuoParam();
+    this.difficulty = this._diffOverride !== null ? this._diffOverride : this._readDiffParam();
     this.active = false;
     this.finished = false;
     this.paused = false;
@@ -489,7 +576,8 @@ export class CombatEngine {
   }
 
   _difficulty() {
-    // Smooth wave scaling: Waves 1-10 follow the curated curve, Endless (11+) tightens speed, coordination, & lethality
+    // Smooth wave scaling + difficulty tier (Ronin / Master / Kensei) + Endless ramp (Waves 11+)
+    const spec = this._diffSpec();
     const w = this.wave - 1;
     const endless = Math.max(0, this.wave - VICTORY_WAVE);
     const eLerp = Math.min(1, endless / 12);
@@ -504,18 +592,19 @@ export class CombatEngine {
     const duoSpeed = 0.84 + eLerp * 0.12;
     const endlessWindupMult = Math.max(0.76, 1.0 - endless * 0.02);
 
+    const rawWindup = Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * endlessWindupMult * spec.windupMult;
     return {
-      windupScale: Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * endlessWindupMult * (isDuoFight ? duoWindup : 1.0),
-      aggression: Math.min(0.99, 0.68 + w * 0.025 + bossBoost) * (isDuoFight ? duoAggro : 1.0),
-      blockChance: Math.min(0.62 + eLerp * 0.12, 0.34 + w * 0.024 + bossBoost) * (isDuoFight ? duoBlock : 1.0),
-      feintChance: (w >= 2 ? Math.min(0.30 + eLerp * 0.14, (w - 1) * 0.032) : 0) * (isDuoFight ? duoFeint : 1.0),
-      comboChance: Math.min(0.62 + eLerp * 0.16, 0.22 + w * 0.035) * (isDuoFight ? duoCombo : 1.0),
-      speed: Math.min(3.15 + eLerp * 0.45, 2.38 + w * 0.065) * (isDuoFight ? duoSpeed : 1.0),
-      damageScale: 1.0 + Math.min(1.25, endless * 0.065),
-      recoveryScale: Math.max(0.74, 1.0 - endless * 0.02),
-      globalCooldown: isDuoFight
+      windupScale: Math.max(0.56, rawWindup) * (isDuoFight ? duoWindup : 1.0),
+      aggression: Math.min(0.99, 0.68 + w * 0.025 + bossBoost + spec.aggroAdd) * (isDuoFight ? duoAggro : 1.0),
+      blockChance: Math.min(0.62 + eLerp * 0.12 + spec.blockAdd, 0.34 + w * 0.024 + bossBoost + spec.blockAdd) * (isDuoFight ? duoBlock : 1.0),
+      feintChance: (w >= 2 || spec.feintAdd > 0 ? Math.min(0.30 + eLerp * 0.14 + spec.feintAdd, Math.max(0, w - 1) * 0.032 + spec.feintAdd) : 0) * (isDuoFight ? duoFeint : 1.0),
+      comboChance: Math.min(0.62 + eLerp * 0.16 + spec.comboAdd, 0.22 + w * 0.035 + spec.comboAdd) * (isDuoFight ? duoCombo : 1.0),
+      speed: Math.min(3.15 + eLerp * 0.45, 2.38 + w * 0.065) * spec.speedMult * (isDuoFight ? duoSpeed : 1.0),
+      damageScale: (1.0 + Math.min(1.25, endless * 0.065)) * spec.damageMult,
+      recoveryScale: Math.max(0.64, (1.0 - endless * 0.02) * spec.recoveryMult),
+      globalCooldown: (isDuoFight
         ? Math.max(0.42, 0.72 - endless * 0.024)
-        : Math.max(0.26, 0.40 - endless * 0.012)
+        : Math.max(0.26, 0.40 - endless * 0.012)) * spec.cooldownMult
     };
   }
 
@@ -670,10 +759,13 @@ export class CombatEngine {
 
   _createEnemy(x, z, archetype = 'ronin', bossSpec = null, flankSide = 1, isDuo = false) {
     const arch = this._getArch(archetype);
-    let maxVitals = bossSpec ? bossSpec.vitals : (arch.vitals || 1);
-    // Deeper Endless (Wave 16+): regular warriors have a growing chance to enter as hardened 2-vital veterans
-    if (!bossSpec && maxVitals < 2 && this.wave >= 16) {
-      const vetChance = Math.min(0.45, (this.wave - 15) * 0.06);
+    const spec = this._diffSpec();
+    let maxVitals = bossSpec
+      ? Math.min(6, bossSpec.vitals + (spec.bossVitalBonus || 0))
+      : (arch.vitals || 1);
+    // Hardened 2-vital veterans appear earlier on Master/Kensei and in deeper Endless
+    if (!bossSpec && maxVitals < 2 && this.wave >= spec.vetWave) {
+      const vetChance = Math.min(0.55, spec.vetBaseChance + (this.wave - spec.vetWave) * 0.05);
       if (Math.random() < vetChance) maxVitals = 2;
     }
     const e = {
@@ -2007,12 +2099,12 @@ export class CombatEngine {
       p.flowActive = false;
     }
 
-    // Felling a rival restores wound blood (+8% in 2v1, +5% in 1v1), decaying smoothly into Endless (0% from Wave 15+)
+    // Felling a rival restores wound blood, scaled by difficulty tier (0% on Kensei) & decaying into Endless
     const baseKillHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 8 : 5;
     const endlessDecay = this.wave <= VICTORY_WAVE
       ? 1
       : Math.max(0, 1 - (this.wave - VICTORY_WAVE) * 0.2);
-    const killHeal = Math.round(baseKillHeal * endlessDecay);
+    const killHeal = Math.round(baseKillHeal * endlessDecay * this._diffSpec().killHealMult);
     if (killHeal > 0) {
       p.maxStamina = Math.min(100, p.maxStamina + killHeal);
     }
@@ -2124,6 +2216,7 @@ export class CombatEngine {
           blade: p.build?.blade || 'katana',
           passives: [...(p.build?.passives || [])],
           duoMode: Boolean(this.duoMode),
+          difficulty: this.difficulty || 'normal',
           damageTaken: this.stats.damageTaken || 0,
           cardsTaken: this.stats.cardsTaken || 0,
           usedBindWounds: Boolean(this.stats.usedBindWounds),
@@ -2430,8 +2523,9 @@ export class CombatEngine {
     p.flowActive = false;
     const hasGlassEdge = this._hasPassive('glass_edge');
     let bleed = hasGlassEdge ? Math.round(rawBleed * 1.45) : rawBleed;
-    // Cap per-hit wound damage so late Endless enemies never instakill from full health (only cursed One Cut instakills)
-    const maxHitBleed = hasGlassEdge ? 65 : 48;
+    // Cap per-hit wound damage so late Endless / Kensei never instakills from full health (only cursed One Cut instakills)
+    const spec = this._diffSpec();
+    const maxHitBleed = hasGlassEdge ? spec.maxHitGlassCap : spec.maxHitCap;
     bleed = Math.min(maxHitBleed, bleed);
     if (this._hasPassive('one_cut')) {
       bleed = Math.max(bleed, p.maxStamina);

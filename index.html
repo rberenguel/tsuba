@@ -146,7 +146,26 @@
           </button>
         </div>
 
+        <div id="diff-toggle" class="diff-toggle" role="radiogroup" aria-label="Difficulty">
+          <button id="btn-diff-normal" class="diff-opt active" data-diff="normal" type="button" role="radio" aria-checked="true">
+            <span class="diff-kanji">浪人</span>
+            <span>Ronin</span>
+          </button>
+          <button id="btn-diff-master" class="diff-opt" data-diff="master" type="button" role="radio" aria-checked="false">
+            <span class="diff-kanji">達人</span>
+            <span>Master</span>
+          </button>
+          <button id="btn-diff-kensei" class="diff-opt" data-diff="kensei" type="button" role="radio" aria-checked="false">
+            <span class="diff-kanji">剣聖</span>
+            <span>Kensei</span>
+          </button>
+        </div>
+
         <button id="btn-start" class="primary-btn">DRAW</button>
+        <button id="btn-seals" class="seals-menu-btn" type="button">
+          <span>印 · SEALS</span>
+          <span id="seals-menu-count" class="seals-menu-count">0 / 13</span>
+        </button>
 
         <!-- Shown automatically only on WebXR-capable headsets (e.g. Meta Quest Browser) -->
         <div id="vr-controls" class="vr-controls hidden">
@@ -274,6 +293,20 @@
           <button id="btn-result-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
           <button id="btn-result-replay" class="secondary-btn" type="button">REPLAY · 影</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Collector Seals Vault Modal -->
+    <div id="seals-overlay" class="overlay hidden">
+      <div class="menu-card seals-card">
+        <div class="seals-head">
+          <div class="seals-head-text">
+            <h2>印 · SEALS</h2>
+            <div id="seals-summary" class="seals-summary">0 / 13 UNLOCKED</div>
+          </div>
+          <button id="btn-seals-close" class="icon-btn" type="button" aria-label="Close Seals">✕</button>
+        </div>
+        <div id="seals-grid" class="seals-grid"></div>
       </div>
     </div>
 

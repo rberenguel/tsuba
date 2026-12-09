@@ -1,9 +1,9 @@
 import { DuelScene } from './scene.js';
 import { DuelInput } from './input.js';
-import { CombatEngine } from './combat.js';
+import { CombatEngine, DIFFICULTY_LEVELS } from './combat.js';
 import { SoundEngine } from './audio.js';
 import { getUpgradeById } from './upgrades.js';
-import { renderRunScroll } from './scroll.js';
+import { renderRunScroll, SEAL_CATALOG, getVictorySeals } from './scroll.js';
 import { ReplayRecorder, ReplayPlayer } from './replay.js';
 import { XRInputManager } from './xr-input.js';
 import { XRUiManager } from './xr-ui.js';
@@ -110,9 +110,117 @@ const btnStart = document.getElementById('btn-start');
 const modeToggleEl = document.querySelector('.mode-toggle');
 const btnModeSolo = document.getElementById('btn-mode-solo');
 const btnModeDuo = document.getElementById('btn-mode-duo');
+const diffToggleEl = document.getElementById('diff-toggle');
+const diffOptBtns = Array.from(document.querySelectorAll('.diff-opt'));
+const btnSeals = document.getElementById('btn-seals');
+const sealsMenuCountEl = document.getElementById('seals-menu-count');
+const sealsOverlay = document.getElementById('seals-overlay');
+const sealsSummaryEl = document.getElementById('seals-summary');
+const sealsGridEl = document.getElementById('seals-grid');
+const btnSealsClose = document.getElementById('btn-seals-close');
 let duelPausedInMenu = false;
 
 const RECORDS_KEY = 'tsuba_records_v1';
+const SEALS_KEY = 'tsuba_seals_v1';
+const DIFF_KEY = 'tsuba_diff_v1';
+let recordedSealsThisRun = new Set();
+
+function loadSealHistory() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SEALS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveSealHistory(hist) {
+  try {
+    localStorage.setItem(SEALS_KEY, JSON.stringify(hist));
+  } catch (_) {}
+}
+
+function updateSealsMenuCounter() {
+  const hist = loadSealHistory();
+  let unlocked = 0;
+  for (const s of SEAL_CATALOG) {
+    if ((hist[s.id]?.count || 0) > 0) unlocked++;
+  }
+  if (sealsMenuCountEl) {
+    sealsMenuCountEl.textContent = `${unlocked} / ${SEAL_CATALOG.length}`;
+  }
+}
+
+function recordEarnedSeals() {
+  const earned = getVictorySeals(combat);
+  if (!earned.length) return;
+  const hist = loadSealHistory();
+  let changed = false;
+  const now = Date.now();
+  for (const s of earned) {
+    if (recordedSealsThisRun.has(s.id)) continue;
+    recordedSealsThisRun.add(s.id);
+    const prev = hist[s.id];
+    hist[s.id] = {
+      count: (prev?.count || 0) + 1,
+      firstAt: prev?.firstAt || now,
+      lastAt: now
+    };
+    changed = true;
+  }
+  if (changed) {
+    saveSealHistory(hist);
+    updateSealsMenuCounter();
+  }
+}
+
+function renderSealsVault() {
+  if (!sealsGridEl) return;
+  const hist = loadSealHistory();
+  let unlocked = 0;
+  let totalStamps = 0;
+  sealsGridEl.innerHTML = '';
+
+  for (const seal of SEAL_CATALOG) {
+    const rec = hist[seal.id];
+    const count = rec?.count || 0;
+    const isUnlocked = count > 0;
+    if (isUnlocked) {
+      unlocked++;
+      totalStamps += count;
+    }
+
+    const tile = document.createElement('div');
+    tile.className = `seal-tile ${isUnlocked ? 'unlocked' : 'locked'}`;
+
+    const chars = Array.from(seal.kanji || '');
+    const kanjiHtml = chars.map((ch) => `<span>${ch}</span>`).join('');
+    const badgeHtml = isUnlocked ? `<span class="seal-count-badge">×${count}</span>` : '';
+    const stampClasses = `seal-stamp shape-${seal.shape}${seal.inverted && isUnlocked ? ' inverted' : ''}`;
+
+    tile.innerHTML = `
+      ${badgeHtml}
+      <div class="${stampClasses}" style="--seal-color:${seal.color}">${kanjiHtml}</div>
+      <div class="seal-name">${seal.label}</div>
+      <div class="seal-hint">${seal.hint}</div>
+    `;
+    sealsGridEl.appendChild(tile);
+  }
+
+  if (sealsSummaryEl) {
+    sealsSummaryEl.textContent = `${unlocked} / ${SEAL_CATALOG.length} UNLOCKED · ${totalStamps} STAMPS`;
+  }
+  updateSealsMenuCounter();
+}
+
+function openSealsVault() {
+  renderSealsVault();
+  if (sealsOverlay) sealsOverlay.classList.remove('hidden');
+}
+
+function closeSealsVault() {
+  if (sealsOverlay) sealsOverlay.classList.add('hidden');
+}
 
 function loadRecords() {
   try {
@@ -352,6 +460,7 @@ const combat = new CombatEngine({
   },
   onVictory() {
     sound.playTaiko();
+    recordEarnedSeals();
     if (scene.isXRPresenting()) {
       xrUi.showEndSlate(combat, true);
     } else {
@@ -385,6 +494,7 @@ const combat = new CombatEngine({
   },
   onDuelEnd() {
     sound.playTaiko();
+    recordEarnedSeals();
     if (scene.isXRPresenting()) {
       xrUi.showEndSlate(combat, false);
     } else {
@@ -567,7 +677,10 @@ function startDuel() {
   duelPausedInMenu = false;
   if (btnStart) btnStart.textContent = 'DRAW';
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+  if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+  if (btnSeals) btnSeals.classList.remove('hidden');
 
+  recordedSealsThisRun = new Set();
   combat.reset();
   replayRecorder.reset();
   scene.setPlayerBlade(combat.player.build.blade || 'katana');
@@ -597,6 +710,8 @@ function resumeDuel() {
   duelPausedInMenu = false;
   if (btnStart) btnStart.textContent = 'DRAW';
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+  if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+  if (btnSeals) btnSeals.classList.remove('hidden');
 
   menuOverlay.classList.add('hidden');
   hudTop.classList.remove('hidden');
@@ -619,11 +734,16 @@ function showMenu() {
     combat.paused = true;
     if (btnStart) btnStart.textContent = 'RESUME';
     if (modeToggleEl) modeToggleEl.classList.add('hidden');
+    if (diffToggleEl) diffToggleEl.classList.add('hidden');
+    if (btnSeals) btnSeals.classList.add('hidden');
   } else {
     duelPausedInMenu = false;
     combat.active = false;
     if (btnStart) btnStart.textContent = 'DRAW';
     if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+    if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+    if (btnSeals) btnSeals.classList.remove('hidden');
+    updateSealsMenuCounter();
   }
 
   input.setEnabled(false);
@@ -632,6 +752,7 @@ function showMenu() {
   if (victoryOverlay) victoryOverlay.classList.add('hidden');
   if (offerOverlay) offerOverlay.classList.add('hidden');
   if (scrollOverlay) scrollOverlay.classList.add('hidden');
+  if (sealsOverlay) sealsOverlay.classList.add('hidden');
   if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
   hudTop.classList.add('hidden');
   hudPlayer.classList.add('hidden');
@@ -640,6 +761,14 @@ function showMenu() {
 
 function showVictory() {
   if (!victoryOverlay) return;
+  recordEarnedSeals();
+  const diffSpec = DIFFICULTY_LEVELS[combat.difficulty] || DIFFICULTY_LEVELS.normal;
+  const vicSub = victoryOverlay.querySelector('.wave-sub');
+  if (vicSub) {
+    vicSub.textContent = combat.difficulty && combat.difficulty !== 'normal'
+      ? `Wave 10 · Kensei Felled · ${diffSpec.label}`
+      : 'Wave 10 · Kensei Felled';
+  }
   if (vicKills) vicKills.textContent = String(combat.kills);
   if (vicParries) vicParries.textContent = String(combat.stats.parries);
   if (vicTime) vicTime.textContent = `${combat.elapsed.toFixed(1)}s`;
@@ -656,13 +785,19 @@ function continueEndless() {
 }
 
 function showResult() {
+  recordEarnedSeals();
   const run = {
     id: Date.now() + Math.random(),
     kills: combat.kills,
     parries: combat.stats.parries,
     time: Number(combat.elapsed.toFixed(1))
   };
-  if (resultWaveSub) resultWaveSub.textContent = `Wave ${combat.wave}`;
+  const diffSpec = DIFFICULTY_LEVELS[combat.difficulty] || DIFFICULTY_LEVELS.normal;
+  if (resultWaveSub) {
+    resultWaveSub.textContent = combat.difficulty && combat.difficulty !== 'normal'
+      ? `Wave ${combat.wave} · ${diffSpec.label}`
+      : `Wave ${combat.wave}`;
+  }
   statKills.textContent = String(run.kills);
   statParries.textContent = String(run.parries);
   statTime.textContent = `${run.time.toFixed(1)}s`;
@@ -677,6 +812,7 @@ let lastScrollFile = null;
 
 function openRunScroll() {
   if (!scrollOverlay || !scrollPreviewEl) return;
+  recordEarnedSeals();
   const quote = lastQuoteIdx >= 0
     ? FIVE_RINGS_QUOTES[lastQuoteIdx]
     : FIVE_RINGS_QUOTES[Math.floor(Math.random() * FIVE_RINGS_QUOTES.length)];
@@ -1090,6 +1226,7 @@ let loadedAppVersion = '';
 
 function syncModeToggleUi() {
   const isDuo = Boolean(combat.duoMode);
+  const diff = combat.difficulty || 'normal';
   if (btnModeSolo) {
     btnModeSolo.classList.toggle('active', !isDuo);
     btnModeSolo.setAttribute('aria-checked', String(!isDuo));
@@ -1098,9 +1235,17 @@ function syncModeToggleUi() {
     btnModeDuo.classList.toggle('active', isDuo);
     btnModeDuo.setAttribute('aria-checked', String(isDuo));
   }
+  for (const btn of diffOptBtns) {
+    const active = btn.dataset.diff === diff;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  }
   const vEl = document.getElementById('app-version');
   if (vEl && loadedAppVersion) {
-    vEl.textContent = isDuo ? `v${loadedAppVersion} · DUO` : `v${loadedAppVersion}`;
+    const parts = [`v${loadedAppVersion}`];
+    if (isDuo) parts.push('DUO');
+    if (diff !== 'normal') parts.push((DIFFICULTY_LEVELS[diff]?.label || diff).toUpperCase());
+    vEl.textContent = parts.join(' · ');
   }
 }
 
@@ -1114,9 +1259,36 @@ function selectDuelMode(isDuo) {
   vibrate(10);
 }
 
+function selectDifficulty(diffId) {
+  combat.setDifficulty(diffId);
+  try { localStorage.setItem(DIFF_KEY, combat.difficulty); } catch (_) {}
+  if (!combat.active) {
+    combat.reset();
+    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  }
+  syncModeToggleUi();
+  vibrate(10);
+}
+
+// Restore saved difficulty preference unless URL explicitly specified ?diff=
+try {
+  const urlHasDiff = new URLSearchParams(window.location.search).has('diff') ||
+    new URLSearchParams(window.location.search).has('difficulty');
+  const savedDiff = localStorage.getItem(DIFF_KEY);
+  if (!urlHasDiff && savedDiff && Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, savedDiff)) {
+    combat.setDifficulty(savedDiff);
+  }
+} catch (_) {}
+
 btnModeSolo?.addEventListener('click', () => selectDuelMode(false));
 btnModeDuo?.addEventListener('click', () => selectDuelMode(true));
+for (const btn of diffOptBtns) {
+  btn.addEventListener('click', () => selectDifficulty(btn.dataset.diff || 'normal'));
+}
+btnSeals?.addEventListener('click', openSealsVault);
+btnSealsClose?.addEventListener('click', closeSealsVault);
 syncModeToggleUi();
+updateSealsMenuCounter();
 
 const btnChangelogToggle = document.getElementById('btn-changelog-toggle');
 const changelogDrawer = document.getElementById('changelog-drawer');
@@ -1137,6 +1309,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code !== 'Escape') return;
   if (activeReplay) {
     closeHighlightReplay();
+    return;
+  }
+  if (sealsOverlay && !sealsOverlay.classList.contains('hidden')) {
+    closeSealsVault();
     return;
   }
   if (scrollOverlay && !scrollOverlay.classList.contains('hidden')) {
@@ -1596,6 +1772,7 @@ function startXRDuel() {
   xrUi.clearOffer();
   xrUi.clearEndSlate();
   xrInput.resetSessionTracking();
+  recordedSealsThisRun = new Set();
   combat.xrMode = true;
   combat.reset();
   replayRecorder.reset();
@@ -1704,7 +1881,8 @@ function loop(now) {
     (menuOverlay && !menuOverlay.classList.contains('hidden')) ||
     (offerOverlay && !offerOverlay.classList.contains('hidden')) ||
     (victoryOverlay && !victoryOverlay.classList.contains('hidden')) ||
-    (scrollOverlay && !scrollOverlay.classList.contains('hidden'))
+    (scrollOverlay && !scrollOverlay.classList.contains('hidden')) ||
+    (sealsOverlay && !sealsOverlay.classList.contains('hidden'))
   );
   const idleOverlay = (!combat.active || combat.paused) && overlayVisible;
   const minInterval = idleOverlay ? 125 : isSettledOrbit ? 66 : 15.4;
