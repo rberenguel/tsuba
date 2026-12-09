@@ -757,53 +757,16 @@ function buildGhostSwordHands({ twoHanded = true, side = 1, lowerY = -0.21, mura
   return { group, mat, sleeveMat, wispGeo, wispMat, wispData, wisps };
 }
 
-// Ethereal third-person Ghost Samurai player silhouette for Out-of-Body Highlight Replays!
-// Uses the same translucent Fresnel spirit aesthetic as the player's ghostly hands + an iconic ronin kasa hat.
+// Ethereal third-person Floating Blade + Sculpted Ghostly Hands + Spirit-Mist for Out-of-Body Replays!
+// Matches the minimalist first-person spirit aesthetic (zero rigid mannequin geometry).
 function buildGhostPlayerRig(bladeId = 'katana') {
   const root = new THREE.Group();
   const body = new THREE.Group();
   root.add(body);
 
   const isMuramasa = bladeId === 'muramasa';
-  const mat = createGhostHandMaterial(isMuramasa, false);
-  const sleeveMat = createGhostHandMaterial(isMuramasa, true);
-  mat.uniforms.uOpacity.value = 0.86;
-  sleeveMat.uniforms.uOpacity.value = 0.82;
-
-  // Flowing draped hakama lower robe (hem dissolves cleanly into mist via sleeveMat!)
-  const hakama = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.34, 0.90, 16, 4, true), sleeveMat);
-  hakama.position.y = 0.48;
-  body.add(hakama);
-
-  // Subtle inner spirit core so silhouette reads crisply against bright sparks & moonlight
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.78, 12), mat);
-  core.position.y = 0.62;
-  body.add(core);
-
-  // Tapered samurai haori torso & obi sash
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.56, 14), mat);
-  torso.position.y = 1.18;
-  body.add(torso);
-
-  // Layered shoulder drape (haori kataginu silhouette)
-  const shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.24, 0.16, 14, 1, true), sleeveMat);
-  shoulders.position.y = 1.40;
-  shoulders.scale.set(1.12, 1, 0.76);
-  body.add(shoulders);
-
-  // Ghostly head & iconic wide conical ronin kasa hat (unmistakably distinguishes player spirit from Oni rivals!)
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), mat);
-  head.position.y = 1.59;
-  body.add(head);
-
-  const kasa = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.135, 20, 1, true), sleeveMat);
-  kasa.position.set(0, 1.69, 0.01);
-  kasa.rotation.x = 0.08;
-  body.add(kasa);
-
-  // Articulated sword arm pivot + real weapon
   const swordPivot = new THREE.Group();
-  swordPivot.position.set(0, 1.24, 0.36);
+  swordPivot.position.set(0.10, 1.18, 0.36);
   body.add(swordPivot);
 
   let weapon;
@@ -811,10 +774,10 @@ function buildGhostPlayerRig(bladeId = 'katana') {
   let offhandPivot = null;
   if (bladeId === 'nodachi') {
     weapon = buildOdachi({ accentColor: 0xe3b154, bladeColor: 0xf8fbff, wrapColor: 0x1a1512 });
-    weapon.group.scale.setScalar(0.92);
+    weapon.group.scale.setScalar(0.94);
   } else if (bladeId === 'wakizashi') {
     weapon = buildWakizashi({ accentColor: 0xe3b154, bladeColor: 0xf8fbff, wrapColor: 0x161922 });
-    weapon.group.scale.setScalar(1.06);
+    weapon.group.scale.setScalar(1.08);
   } else if (bladeId === 'bokken') {
     weapon = buildBokken({ isPlayer: true });
   } else if (bladeId === 'muramasa') {
@@ -838,36 +801,52 @@ function buildGhostPlayerRig(bladeId = 'katana') {
       offhandPivot.add(offhandWeapon.group);
     }
   }
+
+  // Mount the exact sculpted translucent ghostly hands from 1st-person directly on the hilt
+  const twoHanded = bladeId !== 'wakizashi' && bladeId !== 'niten';
+  const lowerY = bladeId === 'nodachi' ? -0.29 : -0.21;
+  const ghostHands = buildGhostSwordHands({
+    twoHanded,
+    side: 1,
+    lowerY,
+    muramasaTint: isMuramasa
+  });
+  weapon.group.add(ghostHands.group);
+
+  let offhandGhostHand = null;
+  if (offhandWeapon) {
+    offhandGhostHand = buildGhostSwordHands({
+      twoHanded: false,
+      side: -1,
+      muramasaTint: false
+    });
+    offhandWeapon.group.add(offhandGhostHand.group);
+  }
+
   swordPivot.add(weapon.group);
 
-  // Translucent draped ghost sleeves connecting torso shoulders to the sword hilt
-  const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.34, 4, 8), sleeveMat);
-  const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.34, 4, 8), sleeveMat);
-  body.add(rightArm);
-  body.add(leftArm);
-
-  // Pale luminous spirit-mist aura billowing around the ghost samurai
-  const wispCount = 96;
+  // Subtle trailing ethereal spirit-mist wisps anchoring the player's presence in the courtyard
+  const wispCount = 44;
   const wispPos = new Float32Array(wispCount * 3);
   const wispData = [];
   for (let i = 0; i < wispCount; i++) {
     wispData.push({
       ang: Math.random() * Math.PI * 2,
-      rad: 0.14 + Math.random() * 0.24,
-      yBase: 0.10 + Math.random() * 1.48,
+      rad: 0.06 + Math.random() * 0.16,
+      yBase: 0.42 + Math.random() * 1.05,
       phase: Math.random() * Math.PI * 2,
-      speed: 0.55 + Math.random() * 0.85,
+      speed: 0.6 + Math.random() * 0.85,
       rise: Math.random()
     });
   }
   const wispGeo = new THREE.BufferGeometry();
   wispGeo.setAttribute('position', new THREE.BufferAttribute(wispPos, 3));
   const wispMat = new THREE.PointsMaterial({
-    size: 0.20,
+    size: 0.22,
     map: getSmokePuffTexture(),
     color: isMuramasa ? 0xf2a6b6 : 0xcce6ff,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.24,
     depthWrite: false
   });
   const wisps = new THREE.Points(wispGeo, wispMat);
@@ -878,19 +857,23 @@ function buildGhostPlayerRig(bladeId = 'katana') {
     root,
     body,
     bladeId,
-    mat,
-    sleeveMat,
+    ghostHands,
+    offhandGhostHand,
     swordPivot,
     weapon,
     offhandPivot,
     offhandWeapon,
-    rightArm,
-    leftArm,
     wispGeo,
     wispMat,
     wispData,
     wisps,
-    deathFall: 0
+    deathFall: 0,
+    poseInitialized: false,
+    curPos: new THREE.Vector3(0.10, 1.18, 0.36),
+    curQuat: new THREE.Quaternion(),
+    targetPos: new THREE.Vector3(),
+    targetEuler: new THREE.Euler(),
+    targetQuat: new THREE.Quaternion()
   };
 }
 
@@ -980,14 +963,19 @@ class SlashRibbon {
     scene.add(this.mesh);
   }
 
-  sample(basePos, tipPos, active, colorHex) {
+  sample(basePos, tipPos, active, colorHex, minStep = 0, decayBudget = 2) {
     if (colorHex !== undefined) this.material.color.setHex(colorHex);
     if (active) {
-      this.points.unshift({ base: basePos.clone(), tip: tipPos.clone() });
-      if (this.points.length > this.maxSegments) this.points.pop();
-    } else if (this.points.length > 0) {
-      this.points.pop();
-      if (this.points.length > 0) this.points.pop();
+      const head = this.points[0];
+      const moved = !head || head.tip.distanceTo(tipPos) >= minStep;
+      if (moved) {
+        this.points.unshift({ base: basePos.clone(), tip: tipPos.clone() });
+        if (this.points.length > this.maxSegments) this.points.pop();
+      }
+    } else if (this.points.length > 0 && decayBudget > 0) {
+      for (let k = 0; k < decayBudget && this.points.length > 0; k++) {
+        this.points.pop();
+      }
     }
 
     if (this.points.length < 2) {
@@ -4797,7 +4785,10 @@ export class DuelScene {
     }
 
     if (this.replayRibbon) this.replayRibbon.clear();
-    if (this.replayGhostRig) this.replayGhostRig.deathFall = 0;
+    if (this.replayGhostRig) {
+      this.replayGhostRig.deathFall = 0;
+      this.replayGhostRig.poseInitialized = false;
+    }
   }
 
   _ensureReplayGhostRig(bladeId = 'katana') {
@@ -4813,7 +4804,7 @@ export class DuelScene {
     this.replayGhostRig = buildGhostPlayerRig(bladeId);
     this.scene.add(this.replayGhostRig.root);
     if (!this.replayRibbon) {
-      this.replayRibbon = new SlashRibbon(this.scene, 0xeaf4ff, 18);
+      this.replayRibbon = new SlashRibbon(this.scene, 0xeaf4ff, 26);
     }
     return this.replayGhostRig;
   }
@@ -4826,119 +4817,138 @@ export class DuelScene {
     rig.root.position.set(p.x, 0, p.z);
     rig.root.rotation.y = p.yaw || 0;
 
-    // Color shift: pale moonlit spirit-blue normally, burnished kintsugi gold in Flow State, crimson edge with Muramasa
+    // Color shift: pale moonlit spirit-blue normally, burnished kintsugi gold in Flow State, crimson with Muramasa
     const isFlow = Boolean(p.flowActive);
     const isMuramasa = bladeId === 'muramasa';
     const coreHex = isFlow ? 0xa07524 : (isMuramasa ? 0x7c2a38 : 0x6c96be);
     const rimHex = isFlow ? 0xffe896 : (isMuramasa ? 0xffb0bc : 0xe4f3ff);
-    for (const m of [rig.mat, rig.sleeveMat]) {
-      m.uniforms.uTime.value = this.time;
-      m.uniforms.uColorCore.value.setHex(coreHex);
-      m.uniforms.uColorRim.value.setHex(rimHex);
-      m.uniforms.uEvaporate.value = p.hp <= 0 ? Math.min(0.65, rig.deathFall * 0.65) : 0;
+    const evap = p.hp <= 0 ? Math.min(1, rig.deathFall * 1.1) : 0;
+
+    for (const gh of [rig.ghostHands, rig.offhandGhostHand]) {
+      if (!gh) continue;
+      for (const m of [gh.mat, gh.sleeveMat]) {
+        if (!m) continue;
+        m.uniforms.uTime.value = this.time;
+        m.uniforms.uColorCore.value.setHex(coreHex);
+        m.uniforms.uColorRim.value.setHex(rimHex);
+        m.uniforms.uEvaporate.value = evap;
+        m.uniforms.uOpacity.value = 0.84;
+      }
+      const wPos = gh.wispGeo.attributes.position.array;
+      for (let i = 0; i < gh.wispData.length; i++) {
+        const w = gh.wispData[i];
+        w.rise += dt * w.speed * 0.75;
+        if (w.rise > 1) w.rise -= 1;
+        const a = w.ang + this.time * (1.2 + w.speed * 0.6) + w.phase;
+        const r = w.rad * (0.75 + w.rise * 0.6);
+        const idx = i * 3;
+        wPos[idx] = Math.cos(a) * r;
+        wPos[idx + 1] = w.baseY + w.rise * 0.14;
+        wPos[idx + 2] = Math.sin(a) * r;
+      }
+      gh.wispGeo.attributes.position.needsUpdate = true;
+      gh.wispMat.color.setHex(isFlow ? 0xffe28a : (isMuramasa ? 0xf2a6b6 : 0xcce6ff));
     }
     rig.wispMat.color.setHex(isFlow ? 0xffe28a : (isMuramasa ? 0xf2a6b6 : 0xcce6ff));
 
-    // Dynamic body lean into movement / dashes, or fall collapse if slain
-    const moveSpd = Math.hypot(p.vx || 0, p.vz || 0);
     const cosY = Math.cos(p.yaw || 0);
     const sinY = Math.sin(p.yaw || 0);
     const fwdSpd = (p.vx || 0) * sinY + (p.vz || 0) * cosY;
     const latSpd = (p.vx || 0) * cosY - (p.vz || 0) * sinY;
 
-    if (p.hp <= 0) {
-      rig.deathFall = Math.min(1, rig.deathFall + dt * 1.6);
-      rig.body.position.y = -rig.deathFall * 0.58;
-      rig.body.rotation.set(rig.deathFall * 0.95, 0, rig.deathFall * 0.42);
-    } else {
-      rig.deathFall = 0;
-      const bob = Math.sin(this.time * 9.5) * Math.min(moveSpd, 4) * 0.016 + Math.sin(this.time * 2.4) * 0.014;
-      rig.body.position.y = bob;
-      rig.body.rotation.x = Math.max(-0.22, Math.min(0.32, fwdSpd * 0.055 + (p.dashTimer > 0 ? 0.16 : 0)));
-      rig.body.rotation.z = Math.max(-0.24, Math.min(0.24, -latSpd * 0.055));
-      rig.body.rotation.y = 0;
-    }
-
-    // Sword pose & full 3D sweeping cut arcs!
+    // Smooth continuous blade trajectory driven directly by the recorded 60Hz tip + exact slash geometry!
+    const tipX = p.tip ? p.tip.x : 0.08;
+    const tipY = p.tip ? p.tip.y : 0.16;
     const sp = rig.swordPivot;
-    const wg = rig.weapon.group;
-    let torsoTwist = 0;
     let isSlashing = false;
+    let followRate = 20;
 
-    if (p.action === 'slash') {
+    if (p.hp <= 0) {
+      rig.deathFall = Math.min(1, rig.deathFall + dt * 1.5);
+      rig.targetPos.set(0.18 + rig.deathFall * 0.25, 1.15 * (1 - rig.deathFall) + 0.08, 0.34);
+      rig.targetEuler.set(0.75 + rig.deathFall * 0.82, 0.1, 0.25 + rig.deathFall * 0.95);
+      followRate = 10;
+    } else if (p.action === 'slash') {
       const cf = p.chamberFrac || 0.22;
       const ang = p.slashAngle || 0;
       const dx = Math.cos(ang);
-      const dy = -Math.sin(ang); // +Y is up in 3D
+      const dy = -Math.sin(ang); // screen +Y is down, 3D +Y is up
+      const cleave = p.actionT >= cf;
+      const u = cleave ? Math.min(1, (p.actionT - cf) / Math.max(0.05, 1 - cf)) : 0;
+      isSlashing = cleave && u < 0.90;
 
-      if (p.actionT < cf) {
-        const u = Math.min(1, p.actionT / Math.max(0.05, cf));
-        sp.position.set(-dx * 0.34 * u, 1.24 - dy * 0.26 * u, 0.32 - 0.10 * u);
-        wg.rotation.set(0.35 - dy * 0.45 * u, -dx * 0.6 * u, (ang - Math.PI * 0.5) * 0.65);
-        torsoTwist = -dx * 0.38 * u;
-      } else {
-        const u = Math.min(1, (p.actionT - cf) / Math.max(0.05, 1 - cf));
-        const sweep = -1 + 2 * (1 - Math.pow(1 - u, 2.2));
-        isSlashing = u < 0.88;
-        sp.position.set(dx * 0.38 * sweep, 1.24 + dy * 0.28 * sweep, 0.46 + Math.sin(u * Math.PI) * 0.24);
-        wg.rotation.set(1.15 - dy * 0.55 * sweep, dx * 0.95 * sweep, ang - Math.PI * 0.5);
-        torsoTwist = dx * 0.48 * sweep;
-      }
+      // Drive hilt along a true sweeping circular katana cleave around the front of the duelist
+      // Mirrors the live tip path (-tipX because local +X is viewer-left when facing +Z!)
+      const arcReach = 0.44 + (cleave ? Math.sin(u * Math.PI) * 0.32 : -0.08);
+      const px = -tipX * 0.52;
+      const py = 1.22 + tipY * 0.40;
+      const pz = arcReach;
+      rig.targetPos.set(px, py, pz);
+
+      // Blade pitches cleanly forward along the cutting plane & sweeps ~150 deg across the arc
+      const sweepYaw = -tipX * 1.05;
+      const sweepPitch = 1.18 - tipY * 0.62 + (cleave ? Math.sin(u * Math.PI) * 0.28 : -0.25);
+      const roll = Math.atan2(dy, -dx) - Math.PI * 0.5;
+      rig.targetEuler.set(sweepPitch, sweepYaw, roll, 'YXZ');
+      followRate = cleave ? 42 : 24;
     } else if (p.action === 'thrust') {
       const u = Math.min(1, p.actionT || 0);
-      const ext = u < 0.35 ? (u / 0.35) : Math.max(0, 1 - (u - 0.35) / 0.65);
-      isSlashing = u >= 0.12 && u <= 0.65;
-      sp.position.set(0.08 * (1 - ext), 1.22, 0.34 + ext * 0.58);
-      wg.rotation.set(Math.PI * 0.48, 0, -0.05);
-      torsoTwist = 0.28 * ext;
+      const ext = u < 0.34 ? (u / 0.34) : Math.max(0, 1 - (u - 0.34) / 0.66);
+      isSlashing = u >= 0.08 && u <= 0.68;
+      rig.targetPos.set(0.06 * (1 - ext), 1.22, 0.32 + ext * 0.66);
+      rig.targetEuler.set(Math.PI * 0.49, 0, -0.04, 'YXZ');
+      followRate = 38;
     } else if (p.guardActive) {
       const ga = p.guardBladeAngle || 0;
-      sp.position.set(0.04, 1.32, 0.44);
-      wg.rotation.set(0.28, 0.08, ga);
+      rig.targetPos.set(-tipX * 0.22, 1.28 + tipY * 0.16, 0.44);
+      rig.targetEuler.set(0.32, 0.06, -ga, 'YXZ');
+      followRate = 22;
     } else {
-      // Natural Chudan ready stance
-      sp.position.set(0.10, 1.18 + Math.sin(this.time * 2.2) * 0.015, 0.38);
-      wg.rotation.set(0.72, -0.14, 0.14);
+      // Natural flowing Chudan stance (smoothly tracks subtle breathing & movement sway)
+      const sway = Math.sin(this.time * 2.2) * 0.018;
+      rig.targetPos.set(0.08 - tipX * 0.12, 1.18 + sway + tipY * 0.10, 0.38);
+      rig.targetEuler.set(0.76, -0.14 - tipX * 0.18, 0.12, 'YXZ');
+      followRate = 14;
     }
 
-    rig.body.rotation.y = torsoTwist;
+    rig.targetQuat.setFromEuler(rig.targetEuler);
+    if (!rig.poseInitialized) {
+      rig.curPos.copy(rig.targetPos);
+      rig.curQuat.copy(rig.targetQuat);
+      rig.poseInitialized = true;
+    } else {
+      const blend = 1 - Math.exp(-followRate * Math.max(0.004, dt));
+      rig.curPos.lerp(rig.targetPos, blend);
+      rig.curQuat.slerp(rig.targetQuat, blend);
+    }
 
-    // Position ghost forearm capsules cleanly from shoulders to swordPivot hilt
-    const placeArm = (armMesh, sx, sy, sz, tx, ty, tz) => {
-      const mx = (sx + tx) * 0.5;
-      const my = (sy + ty) * 0.5;
-      const mz = (sz + tz) * 0.5;
-      armMesh.position.set(mx, my, mz);
-      const dir = new THREE.Vector3(tx - sx, ty - sy, tz - sz);
-      const len = Math.max(0.08, dir.length());
-      armMesh.scale.set(1, len / 0.42, 1);
-      armMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-    };
-    placeArm(rig.rightArm, -0.22, 1.38, 0.02, sp.position.x - 0.04, sp.position.y - 0.04, sp.position.z);
-    placeArm(rig.leftArm, 0.22, 1.38, 0.02, sp.position.x + 0.04, sp.position.y - 0.14, sp.position.z - 0.04);
+    sp.position.copy(rig.curPos);
+    sp.quaternion.copy(rig.curQuat);
+    rig.weapon.group.rotation.set(0, 0, 0);
 
-    // Animate billowing pale spirit-mist wisps around the ghost samurai
+    // Animate drifting pale spirit-mist wisps trailing behind the floating sword & dashes
     const pos = rig.wispGeo.attributes.position.array;
     for (let i = 0; i < rig.wispData.length; i++) {
       const w = rig.wispData[i];
       w.rise += dt * w.speed * 0.55;
       if (w.rise > 1) w.rise -= 1;
       const a = w.ang + this.time * (0.9 + w.speed * 0.4) + w.phase;
-      const r = w.rad * (0.85 + w.rise * 0.45);
+      const r = w.rad * (0.75 + w.rise * 0.55);
       const idx = i * 3;
-      pos[idx] = Math.cos(a) * r - latSpd * w.rise * 0.06;
-      pos[idx + 1] = w.yBase + w.rise * 0.32;
-      pos[idx + 2] = Math.sin(a) * r - fwdSpd * w.rise * 0.08;
+      pos[idx] = sp.position.x * 0.4 + Math.cos(a) * r - latSpd * w.rise * 0.08;
+      pos[idx + 1] = w.yBase + w.rise * 0.28;
+      pos[idx + 2] = sp.position.z * 0.35 + Math.sin(a) * r - fwdSpd * w.rise * 0.10;
     }
     rig.wispGeo.attributes.position.needsUpdate = true;
-    rig.wispMat.opacity = isFlow ? 0.44 : 0.30;
+    rig.wispMat.opacity = isFlow ? 0.36 : 0.22;
 
-    // Sample 3rd-person blade slash ribbon
+    // Sample distance-gated 3rd-person blade slash ribbon so slow-mo arcs stay crisp & full!
     rig.root.updateMatrixWorld(true);
     rig.weapon.baseAnchor.getWorldPosition(this._tmpPBase);
     rig.weapon.tipAnchor.getWorldPosition(this._tmpPTip);
     const rCol = isFlow ? 0xf5c85c : (isMuramasa ? 0xe8242c : (bladeId === 'bokken' ? 0xdcb474 : 0xeaf4ff));
-    this.replayRibbon.sample(this._tmpPBase, this._tmpPTip, isSlashing, rCol);
+    const decay = dt > 0.01 ? 1 : 0;
+    this.replayRibbon.sample(this._tmpPBase, this._tmpPTip, isSlashing, rCol, 0.028, decay);
   }
 
   updateReplayVisuals(dt, state) {
@@ -4985,7 +4995,7 @@ export class DuelScene {
       activeEnemyWeapon.tipAnchor.getWorldPosition(this._tmpETip);
       const eSlashing = en.state === 'strike';
       const eRibbonColor = en.archetype === 'odachi' ? 0xffa65c : en.archetype === 'yari' ? 0xd0e4ff : en.archetype === 'iaido' ? 0xffe49c : 0xff7b5c;
-      entry.ribbon.sample(this._tmpEBase, this._tmpETip, eSlashing, eRibbonColor);
+      entry.ribbon.sample(this._tmpEBase, this._tmpETip, eSlashing, eRibbonColor, 0.025, simDt > 0.01 ? 1 : 0);
     }
 
     // Cinematic out-of-body camera orbiting the live duel centroid

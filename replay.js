@@ -26,13 +26,13 @@ export class ReplayRecorder {
     this._lastSampleT = -99;
     this._lastFallenCount = 0;
     this._lastYaw = Math.PI;
-    this._maxFrames = 18000; // ~15 min at 20Hz
+    this._maxFrames = 36000; // ~10 min at native 60Hz
   }
 
   sample(combat, force = false) {
     if (!combat || !combat.active) return;
     const t = combat.elapsed || 0;
-    if (!force && t - this._lastSampleT < 0.048) return;
+    if (!force && t - this._lastSampleT < 0.015) return;
     this._lastSampleT = t;
 
     const p = combat.player;
@@ -102,6 +102,8 @@ export class ReplayRecorder {
         chamberFrac: p.chamberFrac || 0.22,
         slashAngle: p.slashAngle || 0,
         slashPower: p.slashPower || 1,
+        tipX: p.tip ? p.tip.x : 0.08,
+        tipY: p.tip ? p.tip.y : 0.16,
         blade: p.build?.blade || 'katana',
         flow: Boolean(p.flowActive),
         guard: Boolean(p.guardActive),
@@ -429,6 +431,10 @@ export class ReplayPlayer {
       chamberFrac: pb.chamberFrac || 0.22,
       slashAngle: sameAction ? lerpAngle(pa.slashAngle, pb.slashAngle, alpha) : (alpha < 0.5 ? pa.slashAngle : pb.slashAngle),
       slashPower: lerp(pa.slashPower, pb.slashPower, alpha),
+      tip: {
+        x: lerp(pa.tipX ?? 0.08, pb.tipX ?? 0.08, alpha),
+        y: lerp(pa.tipY ?? 0.16, pb.tipY ?? 0.16, alpha)
+      },
       guardActive: alpha < 0.5 ? pa.guard : pb.guard,
       guardBladeAngle: lerpAngle(pa.guardAngle, pb.guardAngle, alpha),
       dashTimer: (alpha < 0.5 ? pa.dash : pb.dash) ? 0.15 : 0,
