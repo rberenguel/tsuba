@@ -946,15 +946,36 @@ class SlashRibbon {
     }
     this.geometry = new THREE.BufferGeometry();
     this.geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geometry.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphas, 1));
     this.geometry.setIndex(indices);
 
-    this.material = new THREE.MeshBasicMaterial({
-      color,
+    this.material = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.42,
+      depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      uniforms: {
+        uColor: { value: new THREE.Color(color) },
+        uOpacity: { value: 0.56 }
+      },
+      vertexShader: `
+        attribute float aAlpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = aAlpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vAlpha;
+        void main() {
+          float a = vAlpha * uOpacity;
+          if (a < 0.005) discard;
+          gl_FragColor = vec4(uColor, a);
+        }
+      `
     });
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -964,7 +985,7 @@ class SlashRibbon {
   }
 
   sample(basePos, tipPos, active, colorHex, minStep = 0, decayBudget = 2) {
-    if (colorHex !== undefined) this.material.color.setHex(colorHex);
+    if (colorHex !== undefined) this.material.uniforms.uColor.value.setHex(colorHex);
     if (active) {
       const head = this.points[0];
       const moved = !head || head.tip.distanceTo(tipPos) >= minStep;
@@ -984,7 +1005,8 @@ class SlashRibbon {
     }
 
     this.mesh.visible = true;
-    const last = this.points[this.points.length - 1];
+    const len = this.points.length;
+    const last = this.points[len - 1];
     for (let i = 0; i < this.maxSegments; i++) {
       const p = this.points[i] || last;
       const idx = i * 6;
@@ -994,9 +1016,16 @@ class SlashRibbon {
       this.positions[idx + 3] = p.tip.x;
       this.positions[idx + 4] = p.tip.y;
       this.positions[idx + 5] = p.tip.z;
+
+      // Taper smoothly from blazing bright outer blade edge at head -> wispy transparent tail (zero polygonal fan!)
+      const u = i < len ? (1 - i / Math.max(1, len - 1)) : 0;
+      const fade = u * u;
+      this.alphas[i * 2] = fade * 0.14;      // soft feathered inner hilt edge
+      this.alphas[i * 2 + 1] = fade * 1.0;   // bright razor outer cutting edge
     }
     this.geometry.attributes.position.needsUpdate = true;
-    this.material.opacity = Math.min(0.5, (this.points.length / this.maxSegments) * 0.55);
+    this.geometry.attributes.aAlpha.needsUpdate = true;
+    this.material.uniforms.uOpacity.value = Math.min(0.62, (len / this.maxSegments) * 0.72);
   }
 
   clear() {
@@ -3340,13 +3369,23 @@ export class DuelScene {
   spawnSlicedMantle(worldX, worldZ, yaw, slashAngle, enemyId = null) {
     // Pixel-exact surgical slice through the swirling smoke using opposing WebGL clipping planes!
     // Even soft smoke puffs are sliced razor-straight along your exact cut line as if solid.
-    const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || this.enemyRig;
-    const activeCam = this.isXRPresenting() ? this.renderer.xr.getCamera() : this.camera;
+    const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || null;
+    const cached = (enemyId != null && this._enemySmokeCache?.get(enemyId)) || null;
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
     const camFwd = new THREE.Vector3();
-    activeCam.matrixWorld.extractBasis(camRight, camUp, camFwd);
-    camFwd.negate();
+
+    if (this.replayActive) {
+      // In out-of-body replay, align the cut plane to the PLAYER'S attack direction (yaw faces enemy -> player),
+      // NOT the orbiting 3rd-person camera!
+      camFwd.set(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+      camUp.set(0, 1, 0);
+      camRight.set(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+    } else {
+      const activeCam = this.isXRPresenting() ? this.renderer.xr.getCamera() : this.camera;
+      activeCam.matrixWorld.extractBasis(camRight, camUp, camFwd);
+      camFwd.negate();
+    }
 
     const dx = Math.cos(slashAngle);
     const dy = -Math.sin(slashAngle);
@@ -3361,14 +3400,14 @@ export class DuelScene {
     const upperPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal, cutOrigin);
     const lowerPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal.clone().negate(), cutOrigin);
 
-    const srcArr = rig?.smoke?.geo?.attributes?.position?.array;
-    const count = srcArr ? Math.floor(srcArr.length / 3) : 160;
-    const sScale = rig?.smoke?.points?.scale || { x: 1, y: 1, z: 1 };
+    const srcArr = rig?.smoke?.geo?.attributes?.position?.array || cached?.positions || null;
+    const count = srcArr ? Math.floor(srcArr.length / 3) : 260;
+    const sScale = rig?.smoke?.points?.scale || cached?.scale || { x: 1, y: 1, z: 1 };
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
-    const [tr, tg, tb] = rig?.smoke?.tint || [0.15, 0.17, 0.26];
+    const [tr, tg, tb] = rig?.smoke?.tint || cached?.tint || [0.15, 0.17, 0.26];
 
-    // Partition smoke puffs cleanly into upper & lower halves while preserving exact world-space silhouette
+    // Partition smoke puffs cleanly into upper & lower halves while preserving exact world-space humanoid silhouette
     const upperParticles = [];
     const lowerParticles = [];
     for (let i = 0; i < count; i++) {
@@ -3378,10 +3417,24 @@ export class DuelScene {
         ly = srcArr[i * 3 + 1] * sScale.y;
         lz = srcArr[i * 3 + 2] * sScale.z;
       } else {
-        const a = Math.random() * Math.PI * 2;
-        lx = Math.cos(a) * 0.25;
-        ly = 0.1 + Math.random() * 1.5;
-        lz = Math.sin(a) * 0.22;
+        // Tapered humanoid fallback silhouette (hakama base -> waist -> shoulders -> head), never a hollow cylinder!
+        const t = i / count;
+        const a = i * 2.39996;
+        let r;
+        if (t < 0.45) {
+          ly = 0.08 + (t / 0.45) * 0.80;
+          r = (0.30 - (t / 0.45) * 0.12) * Math.sqrt(Math.random());
+        } else if (t < 0.85) {
+          const u = (t - 0.45) / 0.40;
+          ly = 0.88 + u * 0.54;
+          r = (0.18 + u * 0.10) * Math.sqrt(Math.random());
+        } else {
+          const u = (t - 0.85) / 0.15;
+          ly = 1.44 + u * 0.24;
+          r = 0.12 * Math.sin(u * Math.PI) * Math.sqrt(Math.random());
+        }
+        lx = Math.cos(a) * r;
+        lz = Math.sin(a) * r * 0.82;
       }
       const wx = worldX + lx * cosY + lz * sinY;
       const wy = ly;
@@ -4691,6 +4744,25 @@ export class DuelScene {
       solveArmIK(rig.pose.leftShoulder, rig.pose.leftHand, 0.32, 0.31, 1, rig.pose.leftElbow);
 
       updateSmokeBody(rig.smoke, dt, this.time + phaseOff, rig.pose);
+      // Cache exact humanoid smoke positions by enemyId so replay bisections NEVER fall back to a cylinder
+      if (e.id != null) {
+        if (!this._enemySmokeCache) this._enemySmokeCache = new Map();
+        const src = rig.smoke.geo.attributes.position.array;
+        let entry = this._enemySmokeCache.get(e.id);
+        if (!entry || entry.positions.length !== src.length) {
+          entry = {
+            positions: new Float32Array(src.length),
+            scale: { x: rig.smoke.points.scale.x, y: rig.smoke.points.scale.y, z: rig.smoke.points.scale.z },
+            tint: rig.smoke.tint ? [...rig.smoke.tint] : [0.15, 0.17, 0.26]
+          };
+          this._enemySmokeCache.set(e.id, entry);
+          if (this._enemySmokeCache.size > 16) {
+            const oldestKey = this._enemySmokeCache.keys().next().value;
+            this._enemySmokeCache.delete(oldestKey);
+          }
+        }
+        entry.positions.set(src);
+      }
     }
 
     // Gently track head smoke sway & subtly sharpen the faint geometric Oni visage during windup/strike
@@ -4809,7 +4881,7 @@ export class DuelScene {
     return this.replayGhostRig;
   }
 
-  _updateGhostPlayerRig(dt, state) {
+  _updateGhostPlayerRig(dt, state, realDt = dt) {
     const p = state.player;
     const bladeId = p.build?.blade || 'katana';
     const rig = this._ensureReplayGhostRig(bladeId);
@@ -4997,7 +5069,9 @@ export class DuelScene {
       rig.curQuat.copy(rig.targetQuat);
       rig.poseInitialized = true;
     } else {
-      const blend = 1 - Math.exp(-followRate * Math.max(0.004, dt));
+      // Use real wall-clock dt during active slashes/thrusts so slow-mo NEVER causes the blade to lag behind the cut!
+      const trackDt = (p.action === 'slash' || p.action === 'thrust') ? realDt : dt;
+      const blend = 1 - Math.exp(-followRate * Math.max(0.004, trackDt));
       rig.curPos.lerp(rig.targetPos, blend);
       rig.curQuat.slerp(rig.targetQuat, blend);
     }
@@ -5055,7 +5129,7 @@ export class DuelScene {
     }
 
     // Update 3rd-person ghost player rig + all active dark-smoke Oni enemy rigs
-    this._updateGhostPlayerRig(simDt, state);
+    this._updateGhostPlayerRig(simDt, state, dt);
     this._syncActiveEnemyRigs(state);
     const activeEnemies = state.enemies || [];
     for (const en of activeEnemies) {
@@ -5143,7 +5217,7 @@ export class DuelScene {
       this._replayCamPos.z += (desiredCamZ - this._replayCamPos.z) * cAlpha;
     }
 
-    this.scene.fog.density = mode === 'overhead' ? 0.028 : 0.036;
+    this.scene.fog.density = mode === 'overhead' ? 0.014 : 0.019;
     if (Math.abs(targetFov - this.camera.fov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
       this.camera.updateProjectionMatrix();
