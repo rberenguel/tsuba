@@ -420,17 +420,59 @@ export class ReplayPlayer {
     const pa = fa.p;
     const pb = fb.p;
     const sameAction = pa.action === pb.action && pb.actionT >= pa.actionT;
+    const curAction = alpha < 0.5 ? pa.action : pb.action;
+
+    // Look ahead up to 0.22s for an upcoming slash/thrust so the 3rd-person blade visibly draws back
+    // into a long, flowing samurai windup (matching the live mouse/finger draw before onSlash fires!)
+    let anticipation = null;
+    if (curAction === 'idle' && !(alpha < 0.5 ? pa.guard : pb.guard)) {
+      const lookAhead = 0.22;
+      for (let k = idxB; k < frames.length; k++) {
+        const fk = frames[k];
+        const dtAhead = fk.t - this.curT;
+        if (dtAhead > lookAhead) break;
+        if (dtAhead >= 0 && (fk.p.action === 'slash' || fk.p.action === 'thrust')) {
+          anticipation = {
+            type: fk.p.action,
+            angle: fk.p.slashAngle || 0,
+            progress: Math.max(0, Math.min(1, 1 - dtAhead / lookAhead))
+          };
+          break;
+        }
+      }
+    }
+
+    // Look behind up to 0.22s for a just-completed slash so the blade glides through zanshin follow-through
+    let followThrough = null;
+    if (curAction === 'idle' && !(alpha < 0.5 ? pa.guard : pb.guard)) {
+      const lookBack = 0.22;
+      for (let k = idxA; k >= 0; k--) {
+        const fk = frames[k];
+        const dtBehind = this.curT - fk.t;
+        if (dtBehind > lookBack) break;
+        if (dtBehind >= 0 && fk.p.action === 'slash') {
+          followThrough = {
+            angle: fk.p.slashAngle || 0,
+            progress: Math.max(0, Math.min(1, dtBehind / lookBack))
+          };
+          break;
+        }
+      }
+    }
+
     const player = {
       x: lerp(pa.x, pb.x, alpha),
       z: lerp(pa.z, pb.z, alpha),
       vx: lerp(pa.vx, pb.vx, alpha),
       vz: lerp(pa.vz, pb.vz, alpha),
       yaw: lerpAngle(pa.yaw, pb.yaw, alpha),
-      action: alpha < 0.5 ? pa.action : pb.action,
+      action: curAction,
       actionT: sameAction ? lerp(pa.actionT, pb.actionT, alpha) : (alpha < 0.5 ? pa.actionT : pb.actionT),
       chamberFrac: pb.chamberFrac || 0.22,
       slashAngle: sameAction ? lerpAngle(pa.slashAngle, pb.slashAngle, alpha) : (alpha < 0.5 ? pa.slashAngle : pb.slashAngle),
       slashPower: lerp(pa.slashPower, pb.slashPower, alpha),
+      anticipation,
+      followThrough,
       tip: {
         x: lerp(pa.tipX ?? 0.08, pb.tipX ?? 0.08, alpha),
         y: lerp(pa.tipY ?? 0.16, pb.tipY ?? 0.16, alpha)

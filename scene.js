@@ -4891,38 +4891,42 @@ export class DuelScene {
       const cleave = p.actionT >= cf;
 
       let s;
+      let reachWeight = 0;
       if (!cleave) {
-        const u = Math.min(1, (p.actionT || 0) / Math.max(0.05, cf));
-        s = -0.55 - Math.sin(u * Math.PI * 0.5) * 0.45; // -> -1.0
+        // Hold & deepen the coiled windup cleanly from the 0.22s anticipation draw (-0.92 -> -1.06)
+        const u = Math.min(1, (p.actionT || 0) / Math.max(0.04, cf));
+        s = -0.92 - Math.sin(u * Math.PI * 0.5) * 0.14;
       } else {
-        const u = Math.min(1, (p.actionT - cf) / Math.max(0.05, 1 - cf));
-        const ease = 1 - Math.pow(1 - u, 2.3);
-        s = -1.0 + ease * 2.0; // -1.0 -> +1.0
-        isSlashing = u < 0.90;
+        // Wide, flowing 165° samurai cleave sweeping all the way through the rival's torso!
+        const u = Math.min(1, (p.actionT - cf) / Math.max(0.04, 1 - cf));
+        const ease = 1 - Math.pow(1 - u, 2.2);
+        s = -1.06 + ease * 2.12; // -1.06 -> +1.06
+        isSlashing = u >= 0.05 && u < 0.90;
+        reachWeight = Math.sin(Math.min(1, u) * Math.PI);
       }
 
-      const swingAngle = s * 1.25; // -72° -> +72° (full 143° arc matching 1st-person!)
+      const swingAngle = s * 1.44; // -82° -> +82° (full 165° sweeping arc!)
       const sinA = Math.sin(swingAngle);
       const cosA = Math.cos(swingAngle);
 
-      const stepIn = cleave ? cosA * Math.max(0.28, peakReach - 0.46) : 0;
+      const stepIn = reachWeight * Math.max(0.32, peakReach - 0.44);
       rig.targetPos.set(
-        -dx * s * 0.46,
-        1.24 + dy * s * 0.42,
-        0.46 + stepIn
+        -dx * s * 0.54,
+        1.26 + dy * s * 0.48,
+        0.44 + stepIn - (cleave ? 0 : 0.10)
       );
-      bladeDir.set(-dx * sinA, dy * sinA, cosA).normalize();
-      followRate = cleave ? 46 : 26;
+      bladeDir.set(-dx * sinA, dy * sinA, Math.max(-0.22, cosA)).normalize();
+      followRate = cleave ? 52 : 34;
     } else if (p.action === 'thrust') {
       const t = Math.min(1, p.actionT || 0);
       const poke = t < 0.08
-        ? -(t / 0.08) * 0.05
+        ? -(t / 0.08) * 0.08
         : Math.sin(Math.pow((t - 0.08) / 0.92, 0.58) * Math.PI);
       isSlashing = t >= 0.08 && t <= 0.70;
       const thrustReach = Math.min(1.62, Math.max(0.82, distToTarget - 0.62));
-      rig.targetPos.set(-0.04, 1.22 + poke * 0.06, 0.42 + poke * Math.max(0.45, thrustReach - 0.42));
+      rig.targetPos.set(-0.04, 1.22 + poke * 0.06, 0.40 + poke * Math.max(0.45, thrustReach - 0.40));
       bladeDir.set(0.03, 0.14, 0.99).normalize();
-      followRate = 42;
+      followRate = 44;
     } else if (p.action === 'parryRecoil') {
       const bounce = Math.sin(Math.min(1, p.actionT || 0) * Math.PI);
       rig.targetPos.set(-0.08, 1.18 + bounce * 0.12, 0.42 - bounce * 0.08);
@@ -4938,12 +4942,44 @@ export class DuelScene {
         bladeDir.set(Math.sin(ga) * 0.55, 0.92, 0.32).normalize();
       }
       followRate = 24;
+    } else if (p.anticipation) {
+      // Flowing pre-slash anticipation windup (0.22s look-ahead): visibly draws & raises the katana
+      // along the start of the upcoming cut, chaining directly out of any previous follow-through!
+      const ant = p.anticipation;
+      const ease = ant.progress * ant.progress * (3 - 2 * ant.progress);
+      if (ant.type === 'thrust') {
+        rig.targetPos.set(-0.06, 1.16, 0.42 - ease * 0.18);
+        bladeDir.set(0.04, 0.24 - ease * 0.10, 0.96).normalize();
+      } else {
+        const dx = Math.cos(ant.angle || 0);
+        const dy = -Math.sin(ant.angle || 0);
+        const s = -0.25 - ease * 0.70; // draws smoothly back -> -0.95!
+        const swingAngle = s * 1.44;
+        const sinA = Math.sin(swingAngle);
+        const cosA = Math.cos(swingAngle);
+        rig.targetPos.set(-dx * s * 0.52, 1.26 + dy * s * 0.46, 0.44 - ease * 0.12);
+        bladeDir.set(-dx * sinA, dy * sinA, Math.max(-0.15, cosA)).normalize();
+      }
+      followRate = 22;
+    } else if (p.followThrough) {
+      // Flowing zanshin follow-through (0.22s): blade settles naturally through the finish of the cut
+      const ft = p.followThrough;
+      const dx = Math.cos(ft.angle || 0);
+      const dy = -Math.sin(ft.angle || 0);
+      const settle = 1 - ft.progress;
+      const s = 0.55 + settle * 0.55; // holds near +1.10 then eases smoothly toward neutral
+      const swingAngle = s * 1.32;
+      const sinA = Math.sin(swingAngle);
+      const cosA = Math.cos(swingAngle);
+      rig.targetPos.set(-dx * s * 0.48, 1.24 + dy * s * 0.42, 0.44 + settle * 0.14);
+      bladeDir.set(-dx * sinA, dy * sinA, Math.max(0.12, cosA)).normalize();
+      followRate = 16;
     } else {
       // Natural Chudan ready stance (exact mirror of 1st-person resting katana!)
       const sway = Math.sin(this.time * 2.2) * 0.016;
       rig.targetPos.set(tipX * 0.06 - 0.08, 1.12 + sway, 0.44);
       bladeDir.set(-tipX * 0.45 + 0.05, 0.55 + tipY * 0.38, 0.80).normalize();
-      followRate = 14;
+      followRate = 12;
     }
 
     rig.targetQuat.setFromUnitVectors(upAxis, bladeDir);
