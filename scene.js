@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+// Guarded toggle: keep 2v1 camera strictly centered on the focused rival (no flanker yaw tug)
+const ENABLE_DUO_CAMERA_LEAN = false;
+
 function createCurvedBladeGeometry(length = 1.02, width = 0.040, thickness = 0.012, curve = 0.055) {
   const segs = 16;
   // 2 width segments create a real katana shinogi (beveled ridge) so both flat bevels catch contrasting silver reflections!
@@ -3764,7 +3767,7 @@ export class DuelScene {
         ? state.enemies.filter((en) => en && en.state !== 'defeated')
         : [];
       const hasDuo = aliveList.length > 1;
-      if (hasDuo && !state.finished) {
+      if (ENABLE_DUO_CAMERA_LEAN && hasDuo && !state.finished) {
         const other = aliveList.find((en) => en !== e);
         if (other) {
           const otherYaw = Math.atan2(other.x - p.x, other.z - p.z);

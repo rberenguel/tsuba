@@ -233,6 +233,8 @@ const ARENA_RADIUS = 6.9;
 const MIN_SEPARATION = 1.38;
 const ENEMY_SEPARATION = 1.48;
 const MAX_FALLEN_BLADES = 72;
+// Guarded toggle: keep focus strictly locked on current enemy until felled or manual pivot
+const AUTO_SWITCH_ON_PARRY = false;
 
 // Closest distance from point (px, py) to line segment (x0, y0)-(x1, y1)
 function pointToSegmentDist(px, py, x0, y0, x1, y1) {
@@ -1078,8 +1080,8 @@ export class CombatEngine {
         p.maxStamina = Math.min(100, p.maxStamina + p._lastSwingBleed);
         p._lastSwingBleed = 0;
       }
-      // Only turn focus onto a flanker once steel actually clashes in a confirmed parry
-      if (this.enemy !== e) {
+      // Guarded: keep focus locked on current rival unless AUTO_SWITCH_ON_PARRY is re-enabled
+      if (AUTO_SWITCH_ON_PARRY && this.enemy !== e) {
         this.enemy = e;
         this.pivotTimer = 0.28;
         this.targetSwitchTimer = 0;
