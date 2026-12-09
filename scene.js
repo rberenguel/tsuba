@@ -4856,62 +4856,97 @@ export class DuelScene {
     const fwdSpd = (p.vx || 0) * sinY + (p.vz || 0) * cosY;
     const latSpd = (p.vx || 0) * cosY - (p.vz || 0) * sinY;
 
-    // Smooth continuous blade trajectory driven directly by the recorded 60Hz tip + exact slash geometry!
+    // Exact 1:1 3rd-person mirror of _updatePlayerKatana (+Z forward, -X viewer-right, +Y up)
+    // using setFromUnitVectors((0,1,0), bladeDir) + real step-in reach so the blade physically passes through the enemy!
     const tipX = p.tip ? p.tip.x : 0.08;
     const tipY = p.tip ? p.tip.y : 0.16;
     const sp = rig.swordPivot;
     let isSlashing = false;
-    let followRate = 20;
+    let followRate = 22;
+
+    // Measure distance to closest active rival (or last cut distance) so peak cleave passes cleanly through their torso
+    let distToTarget = 2.05;
+    const aliveList = state.enemies || [];
+    if (aliveList.length > 0) {
+      let bestD = Infinity;
+      for (const en of aliveList) {
+        const d = Math.hypot(en.x - p.x, en.z - p.z);
+        if (d < bestD) bestD = d;
+      }
+      if (bestD < 4.0) distToTarget = bestD;
+    }
+    const peakReach = Math.min(1.55, Math.max(0.72, distToTarget - 0.56));
+    const bladeDir = this._tmpReplayDir || (this._tmpReplayDir = new THREE.Vector3(0, 0, 1));
+    const upAxis = this._tmpReplayUp || (this._tmpReplayUp = new THREE.Vector3(0, 1, 0));
 
     if (p.hp <= 0) {
       rig.deathFall = Math.min(1, rig.deathFall + dt * 1.5);
-      rig.targetPos.set(0.18 + rig.deathFall * 0.25, 1.15 * (1 - rig.deathFall) + 0.08, 0.34);
-      rig.targetEuler.set(0.75 + rig.deathFall * 0.82, 0.1, 0.25 + rig.deathFall * 0.95);
+      rig.targetPos.set(-0.18 - rig.deathFall * 0.25, 1.15 * (1 - rig.deathFall) + 0.08, 0.34);
+      bladeDir.set(-0.25 - rig.deathFall * 0.55, Math.max(-0.92, 0.45 - rig.deathFall * 1.2), 0.45).normalize();
       followRate = 10;
     } else if (p.action === 'slash') {
       const cf = p.chamberFrac || 0.22;
-      const ang = p.slashAngle || 0;
-      const dx = Math.cos(ang);
-      const dy = -Math.sin(ang); // screen +Y is down, 3D +Y is up
+      const dx = Math.cos(p.slashAngle || 0);
+      const dy = -Math.sin(p.slashAngle || 0); // 3D +Y is up
       const cleave = p.actionT >= cf;
-      const u = cleave ? Math.min(1, (p.actionT - cf) / Math.max(0.05, 1 - cf)) : 0;
-      isSlashing = cleave && u < 0.90;
 
-      // Drive hilt along a true sweeping circular katana cleave around the front of the duelist
-      // Mirrors the live tip path (-tipX because local +X is viewer-left when facing +Z!)
-      const arcReach = 0.44 + (cleave ? Math.sin(u * Math.PI) * 0.32 : -0.08);
-      const px = -tipX * 0.52;
-      const py = 1.22 + tipY * 0.40;
-      const pz = arcReach;
-      rig.targetPos.set(px, py, pz);
+      let s;
+      if (!cleave) {
+        const u = Math.min(1, (p.actionT || 0) / Math.max(0.05, cf));
+        s = -0.55 - Math.sin(u * Math.PI * 0.5) * 0.45; // -> -1.0
+      } else {
+        const u = Math.min(1, (p.actionT - cf) / Math.max(0.05, 1 - cf));
+        const ease = 1 - Math.pow(1 - u, 2.3);
+        s = -1.0 + ease * 2.0; // -1.0 -> +1.0
+        isSlashing = u < 0.90;
+      }
 
-      // Blade pitches cleanly forward along the cutting plane & sweeps ~150 deg across the arc
-      const sweepYaw = -tipX * 1.05;
-      const sweepPitch = 1.18 - tipY * 0.62 + (cleave ? Math.sin(u * Math.PI) * 0.28 : -0.25);
-      const roll = Math.atan2(dy, -dx) - Math.PI * 0.5;
-      rig.targetEuler.set(sweepPitch, sweepYaw, roll, 'YXZ');
-      followRate = cleave ? 42 : 24;
+      const swingAngle = s * 1.25; // -72° -> +72° (full 143° arc matching 1st-person!)
+      const sinA = Math.sin(swingAngle);
+      const cosA = Math.cos(swingAngle);
+
+      const stepIn = cleave ? cosA * Math.max(0.28, peakReach - 0.46) : 0;
+      rig.targetPos.set(
+        -dx * s * 0.46,
+        1.24 + dy * s * 0.42,
+        0.46 + stepIn
+      );
+      bladeDir.set(-dx * sinA, dy * sinA, cosA).normalize();
+      followRate = cleave ? 46 : 26;
     } else if (p.action === 'thrust') {
-      const u = Math.min(1, p.actionT || 0);
-      const ext = u < 0.34 ? (u / 0.34) : Math.max(0, 1 - (u - 0.34) / 0.66);
-      isSlashing = u >= 0.08 && u <= 0.68;
-      rig.targetPos.set(0.06 * (1 - ext), 1.22, 0.32 + ext * 0.66);
-      rig.targetEuler.set(Math.PI * 0.49, 0, -0.04, 'YXZ');
-      followRate = 38;
+      const t = Math.min(1, p.actionT || 0);
+      const poke = t < 0.08
+        ? -(t / 0.08) * 0.05
+        : Math.sin(Math.pow((t - 0.08) / 0.92, 0.58) * Math.PI);
+      isSlashing = t >= 0.08 && t <= 0.70;
+      const thrustReach = Math.min(1.62, Math.max(0.82, distToTarget - 0.62));
+      rig.targetPos.set(-0.04, 1.22 + poke * 0.06, 0.42 + poke * Math.max(0.45, thrustReach - 0.42));
+      bladeDir.set(0.03, 0.14, 0.99).normalize();
+      followRate = 42;
+    } else if (p.action === 'parryRecoil') {
+      const bounce = Math.sin(Math.min(1, p.actionT || 0) * Math.PI);
+      rig.targetPos.set(-0.08, 1.18 + bounce * 0.12, 0.42 - bounce * 0.08);
+      bladeDir.set(-tipX * 0.45, 0.52 + bounce * 0.22, 0.78).normalize();
+      followRate = 28;
     } else if (p.guardActive) {
       const ga = p.guardBladeAngle || 0;
-      rig.targetPos.set(-tipX * 0.22, 1.28 + tipY * 0.16, 0.44);
-      rig.targetEuler.set(0.32, 0.06, -ga, 'YXZ');
-      followRate = 22;
+      if (Math.abs(ga) > 1.0) {
+        rig.targetPos.set(0.32, 1.48, 0.54);
+        bladeDir.set(-0.95, 0.08, 0.28).normalize();
+      } else {
+        rig.targetPos.set(-tipX * 0.34, 1.14 + tipY * 0.14, 0.52);
+        bladeDir.set(Math.sin(ga) * 0.55, 0.92, 0.32).normalize();
+      }
+      followRate = 24;
     } else {
-      // Natural flowing Chudan stance (smoothly tracks subtle breathing & movement sway)
-      const sway = Math.sin(this.time * 2.2) * 0.018;
-      rig.targetPos.set(0.08 - tipX * 0.12, 1.18 + sway + tipY * 0.10, 0.38);
-      rig.targetEuler.set(0.76, -0.14 - tipX * 0.18, 0.12, 'YXZ');
+      // Natural Chudan ready stance (exact mirror of 1st-person resting katana!)
+      const sway = Math.sin(this.time * 2.2) * 0.016;
+      rig.targetPos.set(tipX * 0.06 - 0.08, 1.12 + sway, 0.44);
+      bladeDir.set(-tipX * 0.45 + 0.05, 0.55 + tipY * 0.38, 0.80).normalize();
       followRate = 14;
     }
 
-    rig.targetQuat.setFromEuler(rig.targetEuler);
+    rig.targetQuat.setFromUnitVectors(upAxis, bladeDir);
     if (!rig.poseInitialized) {
       rig.curPos.copy(rig.targetPos);
       rig.curQuat.copy(rig.targetQuat);
@@ -4925,6 +4960,13 @@ export class DuelScene {
     sp.position.copy(rig.curPos);
     sp.quaternion.copy(rig.curQuat);
     rig.weapon.group.rotation.set(0, 0, 0);
+
+    // Clear ribbon cleanly between separate slashes so consecutive cuts never form spiderweb triangles!
+    if (isSlashing && (!rig.wasSlashing || (p.actionT || 0) < (rig.lastSlashT || 0) - 0.15)) {
+      this.replayRibbon.clear();
+    }
+    rig.wasSlashing = isSlashing;
+    rig.lastSlashT = isSlashing ? (p.actionT || 0) : 0;
 
     // Animate drifting pale spirit-mist wisps trailing behind the floating sword & dashes
     const pos = rig.wispGeo.attributes.position.array;
