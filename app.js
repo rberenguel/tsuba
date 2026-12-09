@@ -90,6 +90,7 @@ const replayProgressEl = document.getElementById('replay-progress');
 const btnReplayToggle = document.getElementById('btn-replay-toggle');
 const btnReplayCam = document.getElementById('btn-replay-cam');
 const btnReplayRecord = document.getElementById('btn-replay-record');
+const btnReplayClip = document.getElementById('btn-replay-clip');
 const btnReplayClose = document.getElementById('btn-replay-close');
 const btnResultReplay = document.getElementById('btn-result-replay');
 const btnVictoryReplay = document.getElementById('btn-victory-replay');
@@ -764,6 +765,8 @@ document.getElementById('btn-menu').addEventListener('click', showMenu);
 
 // --- Out-of-Body Cinematic Highlight Replay & Video Export ---
 let activeReplay = null;
+let replayReels = [];
+let replayReelIdx = 0;
 let replayReturnTo = null;
 let replayCamIdx = 0;
 const REPLAY_CAMS = [
@@ -963,29 +966,20 @@ function startReplayVideoCapture() {
   btnReplayRecord.textContent = 'REC ● 0%';
 }
 
-function openHighlightReplay(source = 'result') {
-  const clip = replayRecorder.selectBestHighlight(24);
-  if (!clip || !replayOverlay) return;
-  sound.unlock();
-
-  replayReturnTo = source;
-  replayCamIdx = 0;
+function loadReplayClip(clip) {
+  if (!clip) return;
   resetReplayVideoUi();
-
-  if (resultOverlay) resultOverlay.classList.add('hidden');
-  if (victoryOverlay) victoryOverlay.classList.add('hidden');
-  if (hudTop) hudTop.classList.add('hidden');
-  if (hudPlayer) hudPlayer.classList.add('hidden');
-  if (footworkZone) footworkZone.classList.add('hidden');
-  if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
-  fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
   const s = clip.summary;
   if (replayBadgeEl) {
-    replayBadgeEl.textContent = `${s.titleTag} · ${s.waveLabel} · 斬 ${s.kills} · ${Math.round(clip.duration)}s`;
+    replayBadgeEl.textContent = `${s.titleTag} · ${s.waveLabel} · 斬 ${s.kills} · 見切 ${s.parries}`;
+  }
+  if (btnReplayClip) {
+    const multi = replayReels.length > 1;
+    btnReplayClip.classList.toggle('hidden', !multi);
+    if (multi) btnReplayClip.textContent = `CLIP ${replayReelIdx + 1}/${replayReels.length}`;
   }
   if (btnReplayToggle) btnReplayToggle.textContent = 'PAUSE';
-  if (btnReplayCam) btnReplayCam.textContent = REPLAY_CAMS[0].label;
   if (replayProgressEl) replayProgressEl.style.width = '0%';
 
   scene.setReplayMode(true, clip);
@@ -1030,6 +1024,29 @@ function openHighlightReplay(source = 'result') {
       if (btnReplayToggle) btnReplayToggle.textContent = 'REPLAY';
     }
   });
+  activeReplay.setCameraMode(REPLAY_CAMS[replayCamIdx].id);
+}
+
+function openHighlightReplay(source = 'result') {
+  const reels = replayRecorder.selectHighlightReels(24);
+  if (!reels.length || !replayOverlay) return;
+  sound.unlock();
+
+  replayReels = reels;
+  replayReelIdx = 0;
+  replayReturnTo = source;
+  replayCamIdx = 0;
+
+  if (resultOverlay) resultOverlay.classList.add('hidden');
+  if (victoryOverlay) victoryOverlay.classList.add('hidden');
+  if (hudTop) hudTop.classList.add('hidden');
+  if (hudPlayer) hudPlayer.classList.add('hidden');
+  if (footworkZone) footworkZone.classList.add('hidden');
+  if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
+  fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+  if (btnReplayCam) btnReplayCam.textContent = REPLAY_CAMS[0].label;
+  loadReplayClip(replayReels[0]);
   replayOverlay.classList.remove('hidden');
 }
 
@@ -1037,6 +1054,8 @@ function closeHighlightReplay() {
   if (!activeReplay) return;
   resetReplayVideoUi();
   activeReplay = null;
+  replayReels = [];
+  replayReelIdx = 0;
   scene.setReplayMode(false);
   if (replayOverlay) replayOverlay.classList.add('hidden');
   if (replayReturnTo === 'victory' && victoryOverlay) {
@@ -1048,6 +1067,11 @@ function closeHighlightReplay() {
 }
 
 btnReplayClose?.addEventListener('click', closeHighlightReplay);
+btnReplayClip?.addEventListener('click', () => {
+  if (replayReels.length <= 1) return;
+  replayReelIdx = (replayReelIdx + 1) % replayReels.length;
+  loadReplayClip(replayReels[replayReelIdx]);
+});
 btnReplayToggle?.addEventListener('click', () => {
   if (!activeReplay) return;
   const playing = activeReplay.togglePlay();

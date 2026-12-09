@@ -127,7 +127,10 @@ export class ReplayRecorder {
     if (!combat || !combat.active) return;
     const t = combat.elapsed || 0;
     const aliveCount = (combat.enemies || []).filter((e) => e && e.state !== 'defeated').length;
-    this.events.push({ t, aliveCount, ...evt });
+    const wave = combat.wave || 1;
+    const isBoss = Boolean(combat.enemy?.isBoss || combat.waveDef?.isBoss);
+    const lowHp = (combat.player?.maxStamina ?? 100) < 45;
+    this.events.push({ t, aliveCount, wave, isBoss, lowHp, ...evt });
     if (evt.type === 'cut' || evt.type === 'playerHit') {
       this.bloodLog.push({
         t,
@@ -148,54 +151,97 @@ export class ReplayRecorder {
   }
 
   selectBestHighlight(targetDur = 24) {
-    if (!this.hasHighlight()) return null;
+    const reels = this.selectHighlightReels(targetDur);
+    return reels.length > 0 ? reels[0] : null;
+  }
+
+  selectHighlightReels(targetDur = 24) {
+    if (!this.hasHighlight()) return [];
 
     const firstT = this.frames[0].t;
     const lastT = this.frames[this.frames.length - 1].t;
     const totalDur = lastT - firstT;
 
-    let bestStart = firstT;
-    let bestEnd = lastT;
-    let bestScore = -1;
+    const overlaps = (aStart, aEnd, picked) => {
+      for (const p of picked) {
+        const ov = Math.min(aEnd, p.endT) - Math.max(aStart, p.startT);
+        const minLen = Math.max(1, Math.min(aEnd - aStart, p.endT - p.startT));
+        if (ov / minLen > 0.45) return true;
+      }
+      return false;
+    };
 
-    const scoreWindow = (wStart, wEnd) => {
+    const scoreWindow = (wStart, wEnd, mode = 'climax') => {
       let score = 0;
       let kills = 0;
       let perfectKills = 0;
       let parries = 0;
+      let perfectParries = 0;
       let flowTriggers = 0;
+      let bossHits = 0;
       const killTimes = [];
 
       for (const ev of this.events) {
         if (ev.t < wStart || ev.t > wEnd) continue;
+        const wMult = 1 + Math.min(0.85, ((ev.wave || 1) - 1) * 0.055);
+        const isDuo = (ev.aliveCount || 1) >= 2;
+
         if (ev.type === 'flow') {
-          score += 28;
           flowTriggers += 1;
+          if (mode === 'flow') score += 34;
+          else if (mode === 'climax') score += 14 * wMult;
+          else if (mode === 'boss' && ev.isBoss) score += 14;
         } else if (ev.type === 'cut') {
           if (ev.lethal) {
             kills += 1;
             killTimes.push(ev.t);
-            if (ev.perfect) {
-              perfectKills += 1;
-              score += 16;
+            if (ev.perfect) perfectKills += 1;
+            if (ev.isBoss) bossHits += 2;
+            if (mode === 'flow') {
+              score += ev.perfect ? 18 : 8;
+              if (isDuo) score += 4;
+            } else if (mode === 'boss') {
+              if (ev.isBoss) score += 32 * wMult;
             } else {
-              score += 11;
+              score += 10 * wMult + (ev.perfect ? 3 : 0);
+              if (isDuo) score += 6.5;
+              if (ev.isBoss) score += 12;
+              if (ev.lowHp) score += 4.5;
             }
-            if ((ev.aliveCount || 1) >= 2) score += 5;
           } else if (ev.vitalBreak) {
-            score += 8;
-          } else {
+            if (ev.isBoss) bossHits += 1;
+            if (mode === 'boss') {
+              if (ev.isBoss) score += 22 * wMult;
+            } else if (mode === 'climax') {
+              score += 11 * wMult + (ev.lowHp ? 3 : 0);
+            } else {
+              score += 4;
+            }
+          } else if (mode === 'climax') {
             score += 2;
           }
         } else if (ev.type === 'parry') {
           parries += 1;
-          score += (ev.quality === 'perfect' || ev.quality === true) ? 6.5 : 2.5;
-        } else if (ev.type === 'playerHit' && ev.fatal) {
-          score += 6;
+          const isPerf = ev.quality === 'perfect' || ev.quality === true;
+          if (isPerf) perfectParries += 1;
+          if (ev.isBoss) bossHits += 0.6;
+          if (mode === 'climax') {
+            score += (isPerf ? 9 : 4.5) * wMult + (isDuo ? 3 : 0) + (ev.lowHp ? 2.5 : 0);
+          } else if (mode === 'boss' && ev.isBoss) {
+            score += (isPerf ? 10 : 5) * wMult;
+          } else if (mode === 'flow') {
+            score += isPerf ? 3 : 1;
+          }
+        } else if (ev.type === 'playerHit') {
+          if (mode === 'climax') {
+            score += ev.fatal ? 10 : 3.5;
+          } else if (mode === 'boss' && ev.isBoss) {
+            score += 4;
+          }
         }
       }
 
-      // Bonus for dense chained kills (3+ kills inside any 9s stretch)
+      // Chained kill burst bonus (3+ kills inside any 9s stretch)
       let maxChain = 0;
       for (let i = 0; i < killTimes.length; i++) {
         let chain = 1;
@@ -204,90 +250,147 @@ export class ReplayRecorder {
         }
         if (chain > maxChain) maxChain = chain;
       }
-      if (maxChain >= 3) score += maxChain * 4.5;
-      // Gentle climax bias toward later waves on near-ties
-      score += (wEnd / Math.max(1, lastT)) * 3.5;
 
-      return { score, kills, perfectKills, parries, flowTriggers };
+      if (mode === 'climax') {
+        if (parries >= 3) score += parries * 3.2;
+        if (kills >= 2 && parries >= 2) score += 15; // True steel-on-steel duel variety!
+        if (maxChain >= 3) score += maxChain * 3.5;
+        score += (wEnd / Math.max(1, lastT)) * 5.0;
+      } else if (mode === 'flow') {
+        if (maxChain >= 3) score += maxChain * 6.5;
+        if (perfectKills >= 3) score += perfectKills * 3.5;
+      }
+
+      return { score, kills, perfectKills, parries, perfectParries, flowTriggers, bossHits };
     };
 
+    // Build shared candidate start anchors across the entire run
+    const anchors = new Set();
     if (totalDur <= targetDur + 3) {
-      bestStart = firstT;
-      bestEnd = lastT;
+      anchors.add(firstT);
     } else {
-      // Candidate anchors: around every major event + regular 1.5s grid
-      const anchors = new Set();
       for (let t = firstT; t <= lastT - targetDur; t += 1.5) {
         anchors.add(Number(t.toFixed(2)));
       }
       anchors.add(Math.max(firstT, lastT - targetDur));
       for (const ev of this.events) {
-        if (ev.type === 'flow' || (ev.type === 'cut' && ev.lethal)) {
+        if (ev.type === 'flow' || ev.type === 'parry' || (ev.type === 'cut' && (ev.lethal || ev.vitalBreak))) {
           anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - 3.0)));
           anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - targetDur * 0.5)));
           anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - targetDur + 2.5)));
         }
       }
+    }
+
+    const buildClip = (rawStart, rawEnd, titleTag, reelKind) => {
+      let wStart = rawStart;
+      let wEnd = rawEnd;
+      const winEvents = this.events.filter((ev) => ev.t >= wStart && ev.t <= wEnd);
+      if (winEvents.length > 0 && reelKind !== 'finale') {
+        const firstAction = winEvents[0].t;
+        const lastAction = winEvents[winEvents.length - 1].t;
+        wStart = Math.max(firstT, Math.min(wStart, firstAction - 1.2));
+        if (firstAction - wStart > 2.4) {
+          wStart = Math.max(firstT, firstAction - 1.4);
+        }
+        wEnd = Math.min(lastT, Math.max(lastAction + 1.85, wStart + 8.0));
+        if (wEnd - wStart > 28) wEnd = wStart + 28;
+      }
+
+      const clipFrames = this.frames.filter((f) => f.t >= wStart - 0.1 && f.t <= wEnd + 0.1);
+      if (clipFrames.length < 2) return null;
+      const actualStart = clipFrames[0].t;
+      const actualEnd = clipFrames[clipFrames.length - 1].t;
+      const clipEvents = this.events.filter((ev) => ev.t >= actualStart && ev.t <= actualEnd);
+      const stats = scoreWindow(actualStart, actualEnd, 'climax');
+      const waveStart = clipFrames[0].wave;
+      const waveEnd = clipFrames[clipFrames.length - 1].wave;
+      const waveLabel = waveStart === waveEnd ? `波 ${waveStart}` : `波 ${waveStart}–${waveEnd}`;
+
+      return {
+        reelKind,
+        startT: actualStart,
+        endT: actualEnd,
+        duration: Math.max(0.5, actualEnd - actualStart),
+        frames: clipFrames,
+        events: clipEvents,
+        fallenLog: this.fallenLog.filter((b) => b.t <= actualEnd),
+        initialBlood: this.bloodLog.filter((b) => b.t < actualStart),
+        summary: {
+          titleTag,
+          waveLabel,
+          kills: stats.kills,
+          perfectKills: stats.perfectKills,
+          parries: stats.parries,
+          hasFlow: stats.flowTriggers > 0
+        }
+      };
+    };
+
+    const pickBestForMode = (mode, picked, minScore = 1) => {
+      let bestStart = firstT;
+      let bestEnd = Math.min(lastT, firstT + targetDur);
+      let bestRes = null;
 
       for (const start of anchors) {
         const end = Math.min(lastT, start + targetDur);
-        const res = scoreWindow(start, end);
-        if (res.score > bestScore) {
-          bestScore = res.score;
+        if (overlaps(start, end, picked)) continue;
+        const res = scoreWindow(start, end, mode);
+        if (res.score >= minScore && (!bestRes || res.score > bestRes.score)) {
+          bestRes = res;
           bestStart = start;
           bestEnd = end;
         }
       }
-    }
-
-    // Trim dead opening / trailing silence around the chosen action window
-    const winEvents = this.events.filter((ev) => ev.t >= bestStart && ev.t <= bestEnd);
-    if (winEvents.length > 0) {
-      const firstAction = winEvents[0].t;
-      const lastAction = winEvents[winEvents.length - 1].t;
-      bestStart = Math.max(firstT, Math.min(bestStart, firstAction - 1.2));
-      if (firstAction - bestStart > 2.4) {
-        bestStart = Math.max(firstT, firstAction - 1.4);
-      }
-      bestEnd = Math.min(lastT, Math.max(lastAction + 1.85, bestStart + 8.0));
-      if (bestEnd - bestStart > 28) {
-        bestEnd = bestStart + 28;
-      }
-    }
-
-    const clipFrames = this.frames.filter((f) => f.t >= bestStart - 0.1 && f.t <= bestEnd + 0.1);
-    if (clipFrames.length < 2) return null;
-    const actualStart = clipFrames[0].t;
-    const actualEnd = clipFrames[clipFrames.length - 1].t;
-    const clipEvents = this.events.filter((ev) => ev.t >= actualStart && ev.t <= actualEnd);
-
-    const stats = scoreWindow(actualStart, actualEnd);
-    const waveStart = clipFrames[0].wave;
-    const waveEnd = clipFrames[clipFrames.length - 1].wave;
-    const waveLabel = waveStart === waveEnd ? `波 ${waveStart}` : `波 ${waveStart}–${waveEnd}`;
-    const titleTag = stats.flowTriggers > 0
-      ? '連斬 · FLOW STREAK'
-      : stats.kills >= 4
-        ? '連撃 · BEST CHAIN'
-        : '影 · HIGHLIGHT';
-
-    return {
-      startT: actualStart,
-      endT: actualEnd,
-      duration: Math.max(0.5, actualEnd - actualStart),
-      frames: clipFrames,
-      events: clipEvents,
-      fallenLog: this.fallenLog.filter((b) => b.t <= actualEnd),
-      initialBlood: this.bloodLog.filter((b) => b.t < actualStart),
-      summary: {
-        titleTag,
-        waveLabel,
-        kills: stats.kills,
-        perfectKills: stats.perfectKills,
-        parries: stats.parries,
-        hasFlow: stats.flowTriggers > 0
-      }
+      if (!bestRes) return null;
+      return { start: bestStart, end: bestEnd, res: bestRes };
     };
+
+    const reels = [];
+
+    // 1. CLIMAX: Highest overall steel-on-steel drama (parries + 2v1 pressure + boss breaks + late-wave kills)
+    const climaxPick = pickBestForMode('climax', reels, 0);
+    if (climaxPick) {
+      const r = climaxPick.res;
+      const tag = r.bossHits >= 2
+        ? '激闘 · BOSS CLIMAX'
+        : r.parries >= 3 && r.kills >= 2
+          ? '激闘 · BEST DUEL'
+          : r.flowTriggers > 0
+            ? '連斬 · FLOW STREAK'
+            : '激闘 · CLIMAX';
+      const clip = buildClip(climaxPick.start, climaxPick.end, tag, 'climax');
+      if (clip) reels.push(clip);
+    }
+
+    if (totalDur > targetDur + 6) {
+      // 2. FLOW: Cleanest uncontested kill streak (only if genuinely distinct from Climax)
+      const flowPick = pickBestForMode('flow', reels, 36);
+      if (flowPick && (flowPick.res.flowTriggers > 0 || flowPick.res.perfectKills >= 3)) {
+        const clip = buildClip(flowPick.start, flowPick.end, '連斬 · FLOW STREAK', 'flow');
+        if (clip) reels.push(clip);
+      }
+
+      // 3. BOSS DUEL or FINAL STAND (whichever is distinct and adds a fresh highlight)
+      const bossPick = pickBestForMode('boss', reels, 28);
+      if (bossPick && bossPick.res.bossHits >= 2) {
+        const clip = buildClip(bossPick.start, bossPick.end, '達人 · BOSS DUEL', 'boss');
+        if (clip) reels.push(clip);
+      }
+
+      if (reels.length < 3) {
+        const finStart = Math.max(firstT, lastT - targetDur);
+        const finEnd = lastT;
+        if (!overlaps(finStart, finEnd, reels)) {
+          const lastFrame = this.frames[this.frames.length - 1];
+          const finTag = (lastFrame?.p?.hp ?? 1) <= 0 ? '最期 · FINAL STAND' : '勝 · FINALE';
+          const clip = buildClip(finStart, finEnd, finTag, 'finale');
+          if (clip) reels.push(clip);
+        }
+      }
+    }
+
+    return reels;
   }
 }
 
