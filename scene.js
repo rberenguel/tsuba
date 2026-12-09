@@ -4927,6 +4927,23 @@ export class DuelScene {
     const sinY = Math.sin(p.yaw || 0);
     const fwdSpd = (p.vx || 0) * sinY + (p.vz || 0) * cosY;
     const latSpd = (p.vx || 0) * cosY - (p.vz || 0) * sinY;
+    const moveSpd = Math.hypot(p.vx || 0, p.vz || 0);
+
+    // Real stride-driven walking bob & subtle hip sway so the floating grip feels carried by a stalking swordsman
+    if (rig.walkPhase === undefined) rig.walkPhase = 0;
+    const isMoving = p.hp > 0 && moveSpd > 0.22 && !(p.dashTimer > 0);
+    if (isMoving) {
+      rig.walkPhase += Math.min(moveSpd, 4.2) * dt * 2.7;
+    }
+    const targetWalkAmp = isMoving ? Math.min(1, moveSpd / 2.4) : 0;
+    rig.walkAmp = (rig.walkAmp || 0) + (targetWalkAmp - (rig.walkAmp || 0)) * Math.min(1, dt * 10);
+    const walkWeight = (p.action === 'slash' || p.action === 'thrust') ? 0.18 : 1.0;
+    const wAmp = rig.walkAmp * walkWeight;
+    // Double-bounce vertical footstep lift (2 steps per full left-right hip cycle) + gentle lateral stride sway
+    const stepBobY = (Math.abs(Math.sin(rig.walkPhase)) - 0.5) * 0.088 * wAmp;
+    const stepSwayX = Math.sin(rig.walkPhase) * 0.036 * wAmp;
+    const stepPitch = Math.cos(rig.walkPhase * 2) * 0.042 * wAmp;
+    const stepRoll = Math.sin(rig.walkPhase) * 0.055 * wAmp;
 
     // Exact 1:1 3rd-person mirror of _updatePlayerKatana (+Z forward, -X viewer-right, +Y up)
     // using setFromUnitVectors((0,1,0), bladeDir) + real step-in reach so the blade physically passes through the enemy!
@@ -5061,6 +5078,14 @@ export class DuelScene {
       rig.targetPos.set(tipX * 0.06 - 0.08, 1.12 + sway, 0.44);
       bladeDir.set(-tipX * 0.45 + 0.05, 0.55 + tipY * 0.38, 0.80).normalize();
       followRate = 12;
+    }
+
+    if (p.hp > 0) {
+      rig.targetPos.x += stepSwayX;
+      rig.targetPos.y += stepBobY;
+      bladeDir.x += stepRoll;
+      bladeDir.y += stepPitch;
+      bladeDir.normalize();
     }
 
     rig.targetQuat.setFromUnitVectors(upAxis, bladeDir);

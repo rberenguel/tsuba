@@ -370,30 +370,20 @@ export class ReplayPlayer {
   _dispatchEvent(ev) {
     if (ev.type === 'cut') {
       if (ev.lethal) {
-        this.slowMoTimer = 0.28;
-        this.slowMoScale = 0.26;
-        this.cameraShake = Math.max(this.cameraShake, 0.52);
+        this.cameraShake = Math.max(this.cameraShake, 0.44);
       } else if (ev.vitalBreak) {
-        this.slowMoTimer = 0.22;
-        this.slowMoScale = 0.34;
-        this.cameraShake = Math.max(this.cameraShake, 0.45);
+        this.cameraShake = Math.max(this.cameraShake, 0.36);
       }
       this.cb.onCut?.(ev);
     } else if (ev.type === 'parry') {
       if (ev.quality === 'perfect' || ev.quality === true) {
-        this.slowMoTimer = Math.max(this.slowMoTimer, 0.13);
-        this.slowMoScale = Math.min(this.slowMoScale, 0.44);
-        this.cameraShake = Math.max(this.cameraShake, 0.42);
+        this.cameraShake = Math.max(this.cameraShake, 0.36);
       }
       this.cb.onParry?.(ev);
     } else if (ev.type === 'playerHit') {
-      this.slowMoTimer = ev.fatal ? 0.45 : 0.18;
-      this.slowMoScale = ev.fatal ? 0.24 : 0.45;
-      this.cameraShake = Math.max(this.cameraShake, 0.72);
+      this.cameraShake = Math.max(this.cameraShake, 0.65);
       this.cb.onPlayerHit?.(ev);
     } else if (ev.type === 'flow') {
-      this.slowMoTimer = Math.max(this.slowMoTimer, 0.22);
-      this.slowMoScale = Math.min(this.slowMoScale, 0.35);
       this.cb.onFlow?.(ev);
     } else if (ev.type === 'dash') {
       this.cb.onDash?.(ev);

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tsuba-0.7.60';
+const CACHE_NAME = 'tsuba-0.7.61';
 const ASSETS = [
   './',
   './index.html',
