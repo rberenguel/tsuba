@@ -4864,8 +4864,9 @@ export class DuelScene {
     let isSlashing = false;
     let followRate = 22;
 
-    // Measure distance to closest active rival (or last cut distance) so peak cleave passes cleanly through their torso
-    let distToTarget = 2.05;
+    // Measure distance to closest active rival and LATCH it across the entire slash so the blade
+    // keeps driving cleanly through the kill point even after the enemy dies mid-cleave!
+    let liveDist = null;
     const aliveList = state.enemies || [];
     if (aliveList.length > 0) {
       let bestD = Infinity;
@@ -4873,9 +4874,17 @@ export class DuelScene {
         const d = Math.hypot(en.x - p.x, en.z - p.z);
         if (d < bestD) bestD = d;
       }
-      if (bestD < 4.0) distToTarget = bestD;
+      if (bestD < 3.8) liveDist = bestD;
     }
-    const peakReach = Math.min(1.55, Math.max(0.72, distToTarget - 0.56));
+    const inAttack = p.action === 'slash' || p.action === 'thrust';
+    if (!inAttack) {
+      rig.slashTargetDist = liveDist ?? rig.slashTargetDist ?? 2.15;
+    } else if (liveDist !== null && (!rig.wasInAttack || (p.actionT || 0) < 0.30)) {
+      rig.slashTargetDist = liveDist;
+    }
+    rig.wasInAttack = inAttack;
+    const distToTarget = rig.slashTargetDist ?? liveDist ?? 2.15;
+    const peakReach = Math.min(2.15, Math.max(0.80, distToTarget - 0.48));
     const bladeDir = this._tmpReplayDir || (this._tmpReplayDir = new THREE.Vector3(0, 0, 1));
     const upAxis = this._tmpReplayUp || (this._tmpReplayUp = new THREE.Vector3(0, 1, 0));
 
@@ -4923,7 +4932,7 @@ export class DuelScene {
         ? -(t / 0.08) * 0.08
         : Math.sin(Math.pow((t - 0.08) / 0.92, 0.58) * Math.PI);
       isSlashing = t >= 0.08 && t <= 0.70;
-      const thrustReach = Math.min(1.62, Math.max(0.82, distToTarget - 0.62));
+      const thrustReach = Math.min(2.15, Math.max(0.88, distToTarget - 0.52));
       rig.targetPos.set(-0.04, 1.22 + poke * 0.06, 0.40 + poke * Math.max(0.45, thrustReach - 0.40));
       bladeDir.set(0.03, 0.14, 0.99).normalize();
       followRate = 44;
