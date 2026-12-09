@@ -348,18 +348,18 @@ export class ReplayRecorder {
 
     const reels = [];
 
-    // 1. CLIMAX: Highest overall steel-on-steel drama (parries + 2v1 pressure + boss breaks + late-wave kills)
+    // 1. BEST DUEL: Highest overall steel-on-steel intensity (parries + 2v1 pressure + boss breaks + late-wave kills)
     const climaxPick = pickBestForMode('climax', reels, 0);
     if (climaxPick) {
       const r = climaxPick.res;
       const tag = r.bossHits >= 2
-        ? '激闘 · BOSS CLIMAX'
+        ? '激闘 · MASTER DUEL'
         : r.parries >= 3 && r.kills >= 2
           ? '激闘 · BEST DUEL'
           : r.flowTriggers > 0
             ? '連斬 · FLOW STREAK'
-            : '激闘 · CLIMAX';
-      const clip = buildClip(climaxPick.start, climaxPick.end, tag, 'climax');
+            : '激闘 · FIERCEST';
+      const clip = buildClip(climaxPick.start, climaxPick.end, tag, 'best');
       if (clip) reels.push(clip);
     }
 
