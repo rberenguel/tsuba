@@ -974,13 +974,20 @@ export class CombatEngine {
       if (!cand || cand.state === 'defeated') continue;
       const ca = cand.currentAttack;
       if (!ca || cand.attackResolved) continue;
+      const isPrimary = cand === this.enemy;
       const cd = this._distTo(cand);
-      if (cd > ca.reach + 0.85) continue;
+      if (cd > ca.reach + (isPrimary ? 0.85 : 0.35)) continue;
       const minWindupT = ca.isThrust ? 0.36 : 0.45;
       const inWin =
         (cand.state === 'windup' && cand.stateT >= minWindupT) ||
         (cand.state === 'strike' && cand.stateT <= 0.80);
       if (!inWin) continue;
+      if (!isPrimary) {
+        // Unfocused flanker must be visibly on-screen and directly crossed by your swipe (never hijacked by center cuts)
+        if (cand._onScreen === false) continue;
+        const hitFlanker = this._scoreHitZone(p.slashGeom, cand, false);
+        if (hitFlanker.norm > 0.36) continue;
+      }
       e = cand;
       atk = ca;
       dist = cd;
@@ -994,16 +1001,11 @@ export class CombatEngine {
       }
     }
 
-    // Must cross near either the attacking rival's screen torso OR screen center so fast strafing never drops a valid parry
-    const hitEnemy = this._scoreHitZone(p.slashGeom, e, true);
-    const hitCenter = this._scoreHitZone(p.slashGeom, null, true);
-    if (hitEnemy.norm > 0.44 && hitCenter.norm > 0.40) return false;
-
-    // Parrying an incoming blade naturally turns your body into the clash on steel contact!
-    if (this.enemy !== e) {
-      this.enemy = e;
-      this.pivotTimer = 0.28;
-      this.targetSwitchTimer = 0;
+    // For your focused rival, allow either their projected torso OR screen center so fast strafing never drops a valid parry
+    if (e === this.enemy) {
+      const hitEnemy = this._scoreHitZone(p.slashGeom, e, true);
+      const hitCenter = this._scoreHitZone(p.slashGeom, null, true);
+      if (hitEnemy.norm > 0.44 && hitCenter.norm > 0.40) return false;
     }
 
     const curv = Math.abs(stroke.curvature || 0);
@@ -1071,29 +1073,35 @@ export class CombatEngine {
       (e.state === 'windup' && e.stateT >= sharpWindupT) ||
       (e.state === 'strike' && e.stateT <= 0.65);
 
-    const refundParrySelfBleed = () => {
+    const commitParry = () => {
       if (p._lastSwingBleed > 0) {
         p.maxStamina = Math.min(100, p.maxStamina + p._lastSwingBleed);
         p._lastSwingBleed = 0;
+      }
+      // Only turn focus onto a flanker once steel actually clashes in a confirmed parry
+      if (this.enemy !== e) {
+        this.enemy = e;
+        this.pivotTimer = 0.28;
+        this.targetSwitchTimer = 0;
       }
     };
 
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
     if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
-      refundParrySelfBleed();
+      commitParry();
       this._triggerPerfectParry(e);
       return true;
     }
 
     // 2. FORCED SIDE GLANCE: oblique angle, lighter momentum, or slightly off timing — blade skids safely aside, NO stagger!
     if (cross >= 0.50 || isCurvedRedirect || (clashRatio + strafeBonus) >= 0.66) {
-      refundParrySelfBleed();
+      commitParry();
       this._triggerSideGlance(e);
       return true;
     }
 
     // 3. HEAVY PUSHBACK: head-on clash while overpowered (e.g. retreating / slow swipe into Shomen)
-    refundParrySelfBleed();
+    commitParry();
     this._triggerHeavyPushback(e);
     return true;
   }

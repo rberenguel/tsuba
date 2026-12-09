@@ -33,6 +33,7 @@ export class DuelInput {
     this.footMaxDist = 0;
     this.footDashed = false;
     this.footLastDashTime = 0;
+    this.footLastTapTime = 0;
     this.footVec = { x: 0, y: 0 }; // x: strafe (-1..1), y: forward (-1..1, +1 = charge)
 
     // Keyboard state
@@ -50,6 +51,7 @@ export class DuelInput {
     if (!flag) {
       this._releaseBlade();
       this._releaseFoot();
+      this.footLastTapTime = 0;
       this.keys.clear();
       this.mousePos = null;
     }
@@ -429,10 +431,19 @@ export class DuelInput {
       if (!this.footDashed && elapsed < 340 && dist >= 20) {
         const len = Math.max(1, dist);
         this.footLastDashTime = now;
+        this.footLastTapTime = 0;
         this.cb.onDash?.(dx / len, -dy / len);
-      } else if (!this.footDashed && elapsed < 230 && dist <= 18 && this.footMaxDist <= 22) {
-        // Quick tap in footwork pad = Waist-twist Pivot onto the other rival in 2v1!
-        this.cb.onPivot?.();
+      } else if (e.type !== 'pointercancel' && !this.footDashed && elapsed < 200 && dist <= 14 && this.footMaxDist <= 16) {
+        // Deliberate double-tap in the footwork pad = Waist-twist Pivot onto the other rival in 2v1
+        // (prevents accidental single-tap / thumb-rest focus jumps!)
+        if (now - this.footLastTapTime <= 320) {
+          this.footLastTapTime = 0;
+          this.cb.onPivot?.();
+        } else {
+          this.footLastTapTime = now;
+        }
+      } else {
+        this.footLastTapTime = 0;
       }
     }
     this._releaseFoot();
