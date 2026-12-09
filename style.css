@@ -1232,3 +1232,121 @@ html, body {
   border-radius: 999px;
   cursor: pointer;
 }
+
+/* Cinematic Out-of-Body Highlight Replay Letterbox Overlay */
+.replay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.replay-bar {
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgba(6, 7, 11, 0.94) 0%, rgba(6, 7, 11, 0.82) 100%);
+  padding: 12px 16px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.replay-top {
+  padding-top: calc(var(--safe-top) + 12px);
+  border-bottom: 1px solid rgba(234, 185, 98, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.replay-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.replay-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--gold);
+}
+
+.replay-badge {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: rgba(242, 236, 225, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.replay-bottom {
+  background: linear-gradient(0deg, rgba(6, 7, 11, 0.96) 0%, rgba(6, 7, 11, 0.84) 100%);
+  padding-bottom: calc(var(--safe-bottom) + 14px);
+  border-top: 1px solid rgba(234, 185, 98, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.replay-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.replay-progress {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #c98e30, #f8d882);
+  transition: width 60ms linear;
+}
+
+.replay-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 8px;
+}
+
+.replay-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 10px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.replay-btn:active {
+  transform: scale(0.97);
+}
+
+.replay-btn-gold {
+  border-color: rgba(234, 185, 98, 0.55);
+  background: rgba(234, 185, 98, 0.16);
+  color: #fce2a6;
+}
+
+.replay-btn-gold.recording {
+  border-color: rgba(235, 84, 68, 0.85);
+  background: rgba(217, 54, 42, 0.30);
+  color: #ffd5cf;
+}
+
+.replay-btn-gold.ready {
+  border-color: #f3c86c;
+  background: linear-gradient(135deg, #eab962, #d4943a);
+  color: #16110a;
+}

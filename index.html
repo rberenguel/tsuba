@@ -229,8 +229,9 @@
         <button id="btn-endless" class="primary-btn">ENDLESS</button>
         <div class="action-row">
           <button id="btn-victory-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
-          <button id="btn-victory-again" class="secondary-btn" type="button">AGAIN</button>
+          <button id="btn-victory-replay" class="secondary-btn" type="button">REPLAY · 影</button>
         </div>
+        <button id="btn-victory-again" class="secondary-btn" type="button">AGAIN</button>
       </div>
     </div>
 
@@ -269,7 +270,10 @@
           </div>
         </div>
         <button id="btn-rematch" class="primary-btn">AGAIN</button>
-        <button id="btn-result-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
+        <div class="action-row">
+          <button id="btn-result-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
+          <button id="btn-result-replay" class="secondary-btn" type="button">REPLAY · 影</button>
+        </div>
       </div>
     </div>
 
@@ -280,6 +284,27 @@
         <div class="scroll-actions">
           <button id="btn-scroll-save" class="primary-btn" type="button">SAVE PNG</button>
           <button id="btn-scroll-close" class="secondary-btn" type="button">CLOSE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cinematic Out-of-Body Highlight Replay Overlay -->
+    <div id="replay-overlay" class="replay-overlay hidden">
+      <div class="replay-bar replay-top">
+        <div class="replay-meta">
+          <span class="replay-title">TSUBA · 影</span>
+          <span id="replay-badge" class="replay-badge">BEST STREAK</span>
+        </div>
+        <button id="btn-replay-close" class="icon-btn" type="button" aria-label="Close Replay">✕</button>
+      </div>
+      <div class="replay-bar replay-bottom">
+        <div class="replay-track">
+          <div id="replay-progress" class="replay-progress"></div>
+        </div>
+        <div class="replay-controls">
+          <button id="btn-replay-toggle" class="replay-btn" type="button">PAUSE</button>
+          <button id="btn-replay-cam" class="replay-btn" type="button">ORBIT</button>
+          <button id="btn-replay-record" class="replay-btn replay-btn-gold" type="button">SAVE VIDEO</button>
         </div>
       </div>
     </div>

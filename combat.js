@@ -2028,7 +2028,7 @@ export class CombatEngine {
       });
       this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: e.isBoss ? 1.55 : 1.15, isPlayer: false });
     }
-    this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
+    this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint, isPerfectCut);
     if (triggeredFlow || triggeredFlowSeal) {
       this.cb.onFlowState?.(this.perfectStreak);
     }

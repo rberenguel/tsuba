@@ -4,6 +4,7 @@ import { CombatEngine } from './combat.js';
 import { SoundEngine } from './audio.js';
 import { getUpgradeById } from './upgrades.js';
 import { renderRunScroll } from './scroll.js';
+import { ReplayRecorder, ReplayPlayer } from './replay.js';
 import { XRInputManager } from './xr-input.js';
 import { XRUiManager } from './xr-ui.js';
 
@@ -83,6 +84,15 @@ const resultOverlay = document.getElementById('result-overlay');
 const victoryOverlay = document.getElementById('victory-overlay');
 const scrollOverlay = document.getElementById('scroll-overlay');
 const scrollPreviewEl = document.getElementById('scroll-preview');
+const replayOverlay = document.getElementById('replay-overlay');
+const replayBadgeEl = document.getElementById('replay-badge');
+const replayProgressEl = document.getElementById('replay-progress');
+const btnReplayToggle = document.getElementById('btn-replay-toggle');
+const btnReplayCam = document.getElementById('btn-replay-cam');
+const btnReplayRecord = document.getElementById('btn-replay-record');
+const btnReplayClose = document.getElementById('btn-replay-close');
+const btnResultReplay = document.getElementById('btn-result-replay');
+const btnVictoryReplay = document.getElementById('btn-victory-replay');
 const resultWaveSub = document.getElementById('result-wave-sub');
 const statKills = document.getElementById('stat-kills');
 const statParries = document.getElementById('stat-parries');
@@ -156,6 +166,7 @@ let vignetteTimer = null;
 
 const sound = new SoundEngine();
 const scene = new DuelScene(sceneCanvas);
+const replayRecorder = new ReplayRecorder();
 
 function resizeFx() {
   const maxDpr = scene.isMobile ? 1.5 : 2;
@@ -206,13 +217,15 @@ const combat = new CombatEngine({
   onEnemyGlint() {
     sound.playGlint();
   },
-  onFlowState() {
+  onFlowState(streak) {
     sound.playGlint();
     vibrate([16, 22, 16]);
+    replayRecorder.recordEvent(combat, { type: 'flow', streak: streak || 3 });
   },
   onDash() {
     sound.playDash();
     vibrate(14);
+    replayRecorder.recordEvent(combat, { type: 'dash' });
     if (scene.isXRPresenting()) xrInput.pulsePreset('dash');
   },
   onPivot() {
@@ -228,6 +241,7 @@ const combat = new CombatEngine({
     const isGlance = quality === 'glance';
     sound.playParry(quality);
     const pt = clashPoint || scene.getClashPoint(combat);
+    replayRecorder.recordEvent(combat, { type: 'parry', quality, x: pt.x, y: pt.y, z: pt.z });
     scene.sparks.burst(pt, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
     if (scene.isXRPresenting()) {
       scene.triggerXRSwordRecoil(isHeavy ? 0.40 : isPerfect ? 0.24 : 0.32, enemy);
@@ -281,9 +295,17 @@ const combat = new CombatEngine({
     flashVignette('parry');
     vibrate(18);
   },
-  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null, hitPoint = null) {
+  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null, hitPoint = null, isPerfectCut = false) {
     sound.playCut(isLethal || isBossVitalBreak);
     const pt = hitPoint || scene.getClashPoint(combat);
+    replayRecorder.recordEvent(combat, {
+      type: 'cut',
+      lethal: Boolean(isLethal),
+      vitalBreak: Boolean(isBossVitalBreak),
+      perfect: Boolean(isPerfectCut),
+      x, z, dirX, dirZ, slashAngle, enemyId,
+      ptX: pt.x, ptY: pt.y, ptZ: pt.z
+    });
     scene.sparks.burst(pt, isLethal ? 32 : isBossVitalBreak ? 22 : 9, 'blood', { x: dirX, z: dirZ });
     scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : isBossVitalBreak ? 0.95 : 0.42);
     if (isLethal) {
@@ -337,11 +359,13 @@ const combat = new CombatEngine({
     input.setEnabled(false);
   },
   onPlayerHit(x, z, dirX, dirZ) {
-    if (combat.player.maxStamina <= 0) {
+    const fatal = combat.player.maxStamina <= 0;
+    if (fatal) {
       sound.playDeath();
     } else {
       sound.playCut(true);
     }
+    replayRecorder.recordEvent(combat, { type: 'playerHit', x, z, dirX, dirZ, fatal });
     scene.addBloodSplatter(x, z, dirX, dirZ, 0.95);
     if (scene.isXRPresenting()) {
       xrUi.flashHit();
@@ -544,6 +568,7 @@ function startDuel() {
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
 
   combat.reset();
+  replayRecorder.reset();
   scene.setPlayerBlade(combat.player.build.blade || 'katana');
   scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
   renderBuildGlyphs(combat.player.build);
@@ -617,6 +642,7 @@ function showVictory() {
   if (vicKills) vicKills.textContent = String(combat.kills);
   if (vicParries) vicParries.textContent = String(combat.stats.parries);
   if (vicTime) vicTime.textContent = `${combat.elapsed.toFixed(1)}s`;
+  if (btnVictoryReplay) btnVictoryReplay.classList.toggle('hidden', !replayRecorder.hasHighlight());
   victoryOverlay.classList.remove('hidden');
 }
 
@@ -640,6 +666,7 @@ function showResult() {
   statParries.textContent = String(run.parries);
   statTime.textContent = `${run.time.toFixed(1)}s`;
   saveAndRenderRecords(run);
+  if (btnResultReplay) btnResultReplay.classList.toggle('hidden', !replayRecorder.hasHighlight());
   resultOverlay.classList.remove('hidden');
 }
 
@@ -727,11 +754,313 @@ document.getElementById('btn-endless')?.addEventListener('click', continueEndles
 document.getElementById('btn-victory-again')?.addEventListener('click', startDuel);
 document.getElementById('btn-result-scroll')?.addEventListener('click', openRunScroll);
 document.getElementById('btn-victory-scroll')?.addEventListener('click', openRunScroll);
+btnResultReplay?.addEventListener('click', () => openHighlightReplay('result'));
+btnVictoryReplay?.addEventListener('click', () => openHighlightReplay('victory'));
 document.getElementById('btn-scroll-save')?.addEventListener('click', saveRunScroll);
 document.getElementById('btn-scroll-close')?.addEventListener('click', () => {
   if (scrollOverlay) scrollOverlay.classList.add('hidden');
 });
 document.getElementById('btn-menu').addEventListener('click', showMenu);
+
+// --- Out-of-Body Cinematic Highlight Replay & Video Export ---
+let activeReplay = null;
+let replayReturnTo = null;
+let replayCamIdx = 0;
+const REPLAY_CAMS = [
+  { id: 'orbit', label: 'ORBIT' },
+  { id: 'low', label: 'LOW' },
+  { id: 'overhead', label: 'CRANE' }
+];
+let replayRecCanvas = null;
+let replayRecCtx = null;
+let replayMediaRecorder = null;
+let replayRecChunks = [];
+let replayVideoBlob = null;
+let replayVideoFile = null;
+let replayVideoExt = 'webm';
+
+function pickSupportedVideoMime() {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const prefs = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm'
+  ];
+  for (const m of prefs) {
+    try {
+      if (MediaRecorder.isTypeSupported(m)) return m;
+    } catch (_) {}
+  }
+  return '';
+}
+
+function resetReplayVideoUi() {
+  if (replayMediaRecorder && replayMediaRecorder.state !== 'inactive') {
+    try { replayMediaRecorder.stop(); } catch (_) {}
+  }
+  replayMediaRecorder = null;
+  replayRecChunks = [];
+  replayVideoBlob = null;
+  replayVideoFile = null;
+  if (btnReplayRecord) {
+    const canRecord = typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
+    btnReplayRecord.classList.toggle('hidden', !canRecord);
+    btnReplayRecord.classList.remove('recording', 'ready');
+    btnReplayRecord.textContent = 'SAVE VIDEO';
+  }
+}
+
+function drawReplayCompositeFrame(clip) {
+  if (!replayRecCanvas || !replayRecCtx) return;
+  const w = replayRecCanvas.width;
+  const h = replayRecCanvas.height;
+  const ctx = replayRecCtx;
+
+  ctx.fillStyle = '#06070b';
+  ctx.fillRect(0, 0, w, h);
+
+  // Draw live 3D courtyard canvas centered cleanly
+  ctx.drawImage(sceneCanvas, 0, 0, w, h);
+
+  // Subtle Kurosawa top & bottom cinema letterbox bars + minimalist colophon
+  const barH = Math.round(h * 0.085);
+  ctx.fillStyle = 'rgba(6, 7, 11, 0.94)';
+  ctx.fillRect(0, 0, w, barH);
+  ctx.fillRect(0, h - barH, w, barH);
+
+  ctx.strokeStyle = 'rgba(234, 185, 98, 0.24)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, barH + 0.5);
+  ctx.lineTo(w, barH + 0.5);
+  ctx.moveTo(0, h - barH - 0.5);
+  ctx.lineTo(w, h - barH - 0.5);
+  ctx.stroke();
+
+  const sum = clip?.summary;
+  ctx.fillStyle = '#eab962';
+  ctx.font = `700 ${Math.max(13, Math.round(w * 0.024))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText('T S U B A  ·  影', Math.round(w * 0.04), Math.round(h - barH * 0.5));
+
+  if (sum) {
+    ctx.fillStyle = 'rgba(242, 236, 225, 0.78)';
+    ctx.font = `600 ${Math.max(11, Math.round(w * 0.019))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.textAlign = 'right';
+    const meta = `${sum.waveLabel}  ·  斬 ${sum.kills}  ·  見切 ${sum.parries}`;
+    ctx.fillText(meta, Math.round(w * 0.96), Math.round(h - barH * 0.5));
+  }
+}
+
+async function shareOrDownloadReplayVideo() {
+  if (!replayVideoBlob) return;
+  const filename = `tsuba-highlight-wave${combat.wave || 1}.${replayVideoExt}`;
+  if (replayVideoFile && typeof navigator.share === 'function') {
+    const canShareFiles = !navigator.canShare || navigator.canShare({ files: [replayVideoFile] });
+    if (canShareFiles) {
+      try {
+        await navigator.share({ files: [replayVideoFile] });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
+  }
+  const url = URL.createObjectURL(replayVideoBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 6000);
+}
+
+function startReplayVideoCapture() {
+  if (!activeReplay || !btnReplayRecord) return;
+  if (replayVideoBlob) {
+    shareOrDownloadReplayVideo();
+    return;
+  }
+  if (replayMediaRecorder && replayMediaRecorder.state === 'recording') {
+    try { replayMediaRecorder.stop(); } catch (_) {}
+    return;
+  }
+
+  sound.unlock();
+  const srcW = sceneCanvas.width || window.innerWidth;
+  const srcH = sceneCanvas.height || window.innerHeight;
+  const scale = Math.min(1, 720 / Math.max(1, srcW));
+  const recW = Math.max(360, Math.round((srcW * scale) / 2) * 2);
+  const recH = Math.max(360, Math.round((srcH * scale) / 2) * 2);
+
+  if (!replayRecCanvas) {
+    replayRecCanvas = document.createElement('canvas');
+    replayRecCtx = replayRecCanvas.getContext('2d');
+  }
+  replayRecCanvas.width = recW;
+  replayRecCanvas.height = recH;
+
+  const stream = replayRecCanvas.captureStream(30);
+  const audioStream = !sound.muted ? sound.getCaptureAudioStream() : null;
+  if (audioStream) {
+    for (const track of audioStream.getAudioTracks()) {
+      stream.addTrack(track);
+    }
+  }
+
+  const mimeType = pickSupportedVideoMime();
+  replayVideoExt = mimeType.includes('mp4') ? 'mp4' : 'webm';
+  replayRecChunks = [];
+
+  try {
+    replayMediaRecorder = mimeType
+      ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3800000 })
+      : new MediaRecorder(stream);
+  } catch (_) {
+    replayMediaRecorder = new MediaRecorder(stream);
+  }
+
+  replayMediaRecorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) replayRecChunks.push(ev.data);
+  };
+  replayMediaRecorder.onstop = () => {
+    const outType = replayMediaRecorder?.mimeType || mimeType || 'video/webm';
+    const blob = new Blob(replayRecChunks, { type: outType });
+    replayMediaRecorder = null;
+    if (activeReplay) activeReplay.loop = true;
+    if (blob.size > 0) {
+      replayVideoBlob = blob;
+      try {
+        replayVideoFile = new File([blob], `tsuba-highlight.${replayVideoExt}`, { type: outType });
+      } catch (_) {
+        replayVideoFile = null;
+      }
+      if (btnReplayRecord) {
+        btnReplayRecord.classList.remove('recording');
+        btnReplayRecord.classList.add('ready');
+        btnReplayRecord.textContent = scene.isMobile ? 'SHARE VIDEO' : 'DOWNLOAD';
+      }
+      if (!scene.isMobile) {
+        shareOrDownloadReplayVideo();
+      }
+    } else {
+      resetReplayVideoUi();
+    }
+  };
+
+  activeReplay.loop = false;
+  activeReplay.restart();
+  drawReplayCompositeFrame(activeReplay.clip);
+  replayMediaRecorder.start(250);
+  btnReplayRecord.classList.add('recording');
+  btnReplayRecord.classList.remove('ready');
+  btnReplayRecord.textContent = 'REC ● 0%';
+}
+
+function openHighlightReplay(source = 'result') {
+  const clip = replayRecorder.selectBestHighlight(24);
+  if (!clip || !replayOverlay) return;
+  sound.unlock();
+
+  replayReturnTo = source;
+  replayCamIdx = 0;
+  resetReplayVideoUi();
+
+  if (resultOverlay) resultOverlay.classList.add('hidden');
+  if (victoryOverlay) victoryOverlay.classList.add('hidden');
+  if (hudTop) hudTop.classList.add('hidden');
+  if (hudPlayer) hudPlayer.classList.add('hidden');
+  if (footworkZone) footworkZone.classList.add('hidden');
+  if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
+  fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+  const s = clip.summary;
+  if (replayBadgeEl) {
+    replayBadgeEl.textContent = `${s.titleTag} · ${s.waveLabel} · 斬 ${s.kills} · ${Math.round(clip.duration)}s`;
+  }
+  if (btnReplayToggle) btnReplayToggle.textContent = 'PAUSE';
+  if (btnReplayCam) btnReplayCam.textContent = REPLAY_CAMS[0].label;
+  if (replayProgressEl) replayProgressEl.style.width = '0%';
+
+  scene.setReplayMode(true, clip);
+  activeReplay = new ReplayPlayer(clip, {
+    onReset(c) {
+      scene.resetReplayStage(c);
+    },
+    onCut(ev) {
+      sound.playCut(ev.lethal || ev.vitalBreak);
+      const pt = { x: ev.ptX ?? ev.x, y: ev.ptY ?? 1.25, z: ev.ptZ ?? ev.z };
+      scene.sparks.burst(pt, ev.lethal ? 32 : ev.vitalBreak ? 22 : 9, 'blood', { x: ev.dirX, z: ev.dirZ });
+      scene.addBloodSplatter(ev.x, ev.z, ev.dirX, ev.dirZ, ev.lethal ? 1.25 : ev.vitalBreak ? 0.95 : 0.42);
+      if (ev.lethal) {
+        const yaw = Math.atan2(-(ev.dirX || 0), -(ev.dirZ || 1));
+        scene.spawnSlicedMantle(ev.x, ev.z, yaw, ev.slashAngle ?? 0.5, ev.enemyId);
+      } else {
+        scene.addGlanceScar(ev.slashAngle ?? 0.5, Boolean(ev.vitalBreak), ev.enemyId);
+      }
+    },
+    onParry(ev) {
+      sound.playParry(ev.quality);
+      const isPerfect = ev.quality === 'perfect' || ev.quality === true;
+      const isHeavy = ev.quality === 'heavy';
+      scene.sparks.burst({ x: ev.x, y: ev.y, z: ev.z }, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
+    },
+    onPlayerHit(ev) {
+      if (ev.fatal) sound.playDeath();
+      else sound.playCut(true);
+      scene.addBloodSplatter(ev.x, ev.z, ev.dirX, ev.dirZ, 0.95);
+    },
+    onFlow() {
+      sound.playGlint();
+      showCallout('連斬', 'gold');
+    },
+    onDash() {
+      sound.playDash();
+    },
+    onComplete() {
+      if (replayMediaRecorder && replayMediaRecorder.state === 'recording') {
+        try { replayMediaRecorder.stop(); } catch (_) {}
+      }
+      if (btnReplayToggle) btnReplayToggle.textContent = 'REPLAY';
+    }
+  });
+  replayOverlay.classList.remove('hidden');
+}
+
+function closeHighlightReplay() {
+  if (!activeReplay) return;
+  resetReplayVideoUi();
+  activeReplay = null;
+  scene.setReplayMode(false);
+  if (replayOverlay) replayOverlay.classList.add('hidden');
+  if (replayReturnTo === 'victory' && victoryOverlay) {
+    victoryOverlay.classList.remove('hidden');
+  } else if (resultOverlay) {
+    resultOverlay.classList.remove('hidden');
+  }
+  replayReturnTo = null;
+}
+
+btnReplayClose?.addEventListener('click', closeHighlightReplay);
+btnReplayToggle?.addEventListener('click', () => {
+  if (!activeReplay) return;
+  const playing = activeReplay.togglePlay();
+  btnReplayToggle.textContent = playing ? 'PAUSE' : 'PLAY';
+});
+btnReplayCam?.addEventListener('click', () => {
+  if (!activeReplay) return;
+  replayCamIdx = (replayCamIdx + 1) % REPLAY_CAMS.length;
+  const cam = REPLAY_CAMS[replayCamIdx];
+  activeReplay.setCameraMode(cam.id);
+  btnReplayCam.textContent = cam.label;
+});
+btnReplayRecord?.addEventListener('click', startReplayVideoCapture);
 
 let loadedAppVersion = '';
 
@@ -782,6 +1111,10 @@ btnFullscreen?.addEventListener('click', toggleDesktopFullscreen);
 
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'Escape') return;
+  if (activeReplay) {
+    closeHighlightReplay();
+    return;
+  }
   if (scrollOverlay && !scrollOverlay.classList.contains('hidden')) {
     scrollOverlay.classList.add('hidden');
     return;
@@ -1241,6 +1574,7 @@ function startXRDuel() {
   xrInput.resetSessionTracking();
   combat.xrMode = true;
   combat.reset();
+  replayRecorder.reset();
   scene.setPlayerBlade(combat.player.build.blade || 'katana');
   scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
   scene.syncXRControllerHandedness(xrInput.dominantHand);
@@ -1311,6 +1645,7 @@ function loop(now) {
     lastTime = tNow;
     xrInput.update(dt);
     combat.update(dt, xrInput);
+    if (combat.active && !combat.paused) replayRecorder.sample(combat);
     scene.updateVisuals(dt, combat);
     xrUi.update(dt, combat, xrInput);
     return;
@@ -1318,6 +1653,23 @@ function loop(now) {
 
   if (document.hidden) {
     lastTime = tNow;
+    return;
+  }
+
+  // Cinematic Out-of-Body Highlight Replay loop (runs full 60fps with optional letterboxed video capture)
+  if (activeReplay) {
+    if (tNow - lastTime < 15.4) return;
+    const dt = Math.min(0.05, (tNow - lastTime) / 1000);
+    lastTime = tNow;
+
+    const rState = activeReplay.update(dt);
+    scene.updateReplayVisuals(dt, rState);
+    const prog = activeReplay.getProgress();
+    if (replayProgressEl) replayProgressEl.style.width = `${(prog * 100).toFixed(1)}%`;
+    if (replayMediaRecorder && replayMediaRecorder.state === 'recording') {
+      drawReplayCompositeFrame(activeReplay.clip);
+      if (btnReplayRecord) btnReplayRecord.textContent = `REC ● ${Math.min(99, Math.round(prog * 100))}%`;
+    }
     return;
   }
 
@@ -1338,6 +1690,9 @@ function loop(now) {
   lastTime = tNow;
 
   combat.update(dt, input);
+  if (combat.active && !combat.paused) {
+    replayRecorder.sample(combat);
+  }
   scene.updateVisuals(dt, combat);
   updateHud(dt);
   drawFxOverlay(dt, tNow);

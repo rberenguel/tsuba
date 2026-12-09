@@ -1,0 +1,529 @@
+// TSUBA — Out-of-Body Highlight Recorder & Cinematic Replay Engine
+// Captures lightweight 20Hz duel keyframes + discrete steel/blood events during live play,
+// selects the single best 20–26s chained action/Flow streak, and drives smooth 3rd-person playback.
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function lerpAngle(a, b, t) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+export class ReplayRecorder {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.frames = [];
+    this.events = [];
+    this.fallenLog = []; // { t, x, z, yaw, archetype, isPlayer }
+    this.bloodLog = [];  // { t, x, z, dirX, dirZ, intensity }
+    this._lastSampleT = -99;
+    this._lastFallenCount = 0;
+    this._lastYaw = Math.PI;
+    this._maxFrames = 18000; // ~15 min at 20Hz
+  }
+
+  sample(combat, force = false) {
+    if (!combat || !combat.active) return;
+    const t = combat.elapsed || 0;
+    if (!force && t - this._lastSampleT < 0.048) return;
+    this._lastSampleT = t;
+
+    const p = combat.player;
+    const tgt = combat.enemy;
+    let yaw = this._lastYaw;
+    if (tgt) {
+      const dx = tgt.x - p.x;
+      const dz = tgt.z - p.z;
+      if (Math.hypot(dx, dz) > 0.05) yaw = Math.atan2(dx, dz);
+    }
+    this._lastYaw = yaw;
+
+    // Track newly planted fallen blades so replay reveals them at the exact moment of defeat
+    const fb = combat.fallenBlades || [];
+    if (fb.length > this._lastFallenCount) {
+      for (let i = this._lastFallenCount; i < fb.length; i++) {
+        const b = fb[i];
+        this.fallenLog.push({
+          t,
+          x: b.x,
+          z: b.z,
+          yaw: b.yaw,
+          archetype: b.archetype,
+          isPlayer: Boolean(b.isPlayer)
+        });
+      }
+      this._lastFallenCount = fb.length;
+    }
+
+    const alive = (combat.enemies || []).filter((e) => e && e.state !== 'defeated');
+    const es = alive.map((e) => ({
+      id: e.id,
+      arch: e.archetype || 'ronin',
+      boss: Boolean(e.isBoss),
+      x: e.x,
+      z: e.z,
+      vx: e.vx || 0,
+      vz: e.vz || 0,
+      st: e.state || 'idle',
+      stT: e.stateT || 0,
+      stDur: e.stateDur || 0.5,
+      stance: e.stance || 'chudan',
+      atkAngle: e.currentAttack ? (e.currentAttack.angle ?? 0.5) : null,
+      atkThrust: e.currentAttack ? Boolean(e.currentAttack.isThrust) : false,
+      atkOff: e.currentAttack ? Boolean(e.currentAttack.offhand) : false,
+      atkWeight: e.currentAttack ? (e.currentAttack.weight || 1) : 1,
+      defAngle: e.deflectAngle || 0,
+      vitals: e.vitals || 1,
+      maxVitals: e.maxVitals || 1,
+      parryDir: e.parryDir || 1
+    }));
+
+    this.frames.push({
+      t,
+      wave: combat.wave || 1,
+      kills: combat.kills || 0,
+      parries: combat.stats?.parries || 0,
+      fallenIdx: this.fallenLog.length,
+      p: {
+        x: p.x,
+        z: p.z,
+        vx: p.vx || 0,
+        vz: p.vz || 0,
+        yaw,
+        action: p.action || 'idle',
+        actionT: p.actionT || 0,
+        chamberFrac: p.chamberFrac || 0.22,
+        slashAngle: p.slashAngle || 0,
+        slashPower: p.slashPower || 1,
+        blade: p.build?.blade || 'katana',
+        flow: Boolean(p.flowActive),
+        guard: Boolean(p.guardActive),
+        guardAngle: p.guardBladeAngle || 0,
+        dash: (p.dashTimer || 0) > 0,
+        hp: p.hp ?? 1,
+        maxStamina: p.maxStamina ?? 100
+      },
+      es
+    });
+
+    if (this.frames.length > this._maxFrames) {
+      const trim = 2000;
+      const cutoffT = this.frames[trim].t;
+      this.frames.splice(0, trim);
+      this.events = this.events.filter((ev) => ev.t >= cutoffT);
+    }
+  }
+
+  recordEvent(combat, evt) {
+    if (!combat || !combat.active) return;
+    const t = combat.elapsed || 0;
+    const aliveCount = (combat.enemies || []).filter((e) => e && e.state !== 'defeated').length;
+    this.events.push({ t, aliveCount, ...evt });
+    if (evt.type === 'cut' || evt.type === 'playerHit') {
+      this.bloodLog.push({
+        t,
+        x: evt.x,
+        z: evt.z,
+        dirX: evt.dirX || 0,
+        dirZ: evt.dirZ || 1,
+        intensity: evt.type === 'playerHit' ? 0.95 : (evt.lethal ? 1.25 : evt.vitalBreak ? 0.95 : 0.42)
+      });
+    }
+    this.sample(combat, true);
+  }
+
+  hasHighlight() {
+    if (this.frames.length < 6) return false;
+    const span = this.frames[this.frames.length - 1].t - this.frames[0].t;
+    return span >= 1.5;
+  }
+
+  selectBestHighlight(targetDur = 24) {
+    if (!this.hasHighlight()) return null;
+
+    const firstT = this.frames[0].t;
+    const lastT = this.frames[this.frames.length - 1].t;
+    const totalDur = lastT - firstT;
+
+    let bestStart = firstT;
+    let bestEnd = lastT;
+    let bestScore = -1;
+
+    const scoreWindow = (wStart, wEnd) => {
+      let score = 0;
+      let kills = 0;
+      let perfectKills = 0;
+      let parries = 0;
+      let flowTriggers = 0;
+      const killTimes = [];
+
+      for (const ev of this.events) {
+        if (ev.t < wStart || ev.t > wEnd) continue;
+        if (ev.type === 'flow') {
+          score += 28;
+          flowTriggers += 1;
+        } else if (ev.type === 'cut') {
+          if (ev.lethal) {
+            kills += 1;
+            killTimes.push(ev.t);
+            if (ev.perfect) {
+              perfectKills += 1;
+              score += 16;
+            } else {
+              score += 11;
+            }
+            if ((ev.aliveCount || 1) >= 2) score += 5;
+          } else if (ev.vitalBreak) {
+            score += 8;
+          } else {
+            score += 2;
+          }
+        } else if (ev.type === 'parry') {
+          parries += 1;
+          score += (ev.quality === 'perfect' || ev.quality === true) ? 6.5 : 2.5;
+        } else if (ev.type === 'playerHit' && ev.fatal) {
+          score += 6;
+        }
+      }
+
+      // Bonus for dense chained kills (3+ kills inside any 9s stretch)
+      let maxChain = 0;
+      for (let i = 0; i < killTimes.length; i++) {
+        let chain = 1;
+        for (let j = i + 1; j < killTimes.length; j++) {
+          if (killTimes[j] - killTimes[i] <= 9.0) chain++;
+        }
+        if (chain > maxChain) maxChain = chain;
+      }
+      if (maxChain >= 3) score += maxChain * 4.5;
+      // Gentle climax bias toward later waves on near-ties
+      score += (wEnd / Math.max(1, lastT)) * 3.5;
+
+      return { score, kills, perfectKills, parries, flowTriggers };
+    };
+
+    if (totalDur <= targetDur + 3) {
+      bestStart = firstT;
+      bestEnd = lastT;
+    } else {
+      // Candidate anchors: around every major event + regular 1.5s grid
+      const anchors = new Set();
+      for (let t = firstT; t <= lastT - targetDur; t += 1.5) {
+        anchors.add(Number(t.toFixed(2)));
+      }
+      anchors.add(Math.max(firstT, lastT - targetDur));
+      for (const ev of this.events) {
+        if (ev.type === 'flow' || (ev.type === 'cut' && ev.lethal)) {
+          anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - 3.0)));
+          anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - targetDur * 0.5)));
+          anchors.add(Math.max(firstT, Math.min(lastT - targetDur, ev.t - targetDur + 2.5)));
+        }
+      }
+
+      for (const start of anchors) {
+        const end = Math.min(lastT, start + targetDur);
+        const res = scoreWindow(start, end);
+        if (res.score > bestScore) {
+          bestScore = res.score;
+          bestStart = start;
+          bestEnd = end;
+        }
+      }
+    }
+
+    // Trim dead opening / trailing silence around the chosen action window
+    const winEvents = this.events.filter((ev) => ev.t >= bestStart && ev.t <= bestEnd);
+    if (winEvents.length > 0) {
+      const firstAction = winEvents[0].t;
+      const lastAction = winEvents[winEvents.length - 1].t;
+      bestStart = Math.max(firstT, Math.min(bestStart, firstAction - 1.2));
+      if (firstAction - bestStart > 2.4) {
+        bestStart = Math.max(firstT, firstAction - 1.4);
+      }
+      bestEnd = Math.min(lastT, Math.max(lastAction + 1.85, bestStart + 8.0));
+      if (bestEnd - bestStart > 28) {
+        bestEnd = bestStart + 28;
+      }
+    }
+
+    const clipFrames = this.frames.filter((f) => f.t >= bestStart - 0.1 && f.t <= bestEnd + 0.1);
+    if (clipFrames.length < 2) return null;
+    const actualStart = clipFrames[0].t;
+    const actualEnd = clipFrames[clipFrames.length - 1].t;
+    const clipEvents = this.events.filter((ev) => ev.t >= actualStart && ev.t <= actualEnd);
+
+    const stats = scoreWindow(actualStart, actualEnd);
+    const waveStart = clipFrames[0].wave;
+    const waveEnd = clipFrames[clipFrames.length - 1].wave;
+    const waveLabel = waveStart === waveEnd ? `波 ${waveStart}` : `波 ${waveStart}–${waveEnd}`;
+    const titleTag = stats.flowTriggers > 0
+      ? '連斬 · FLOW STREAK'
+      : stats.kills >= 4
+        ? '連撃 · BEST CHAIN'
+        : '影 · HIGHLIGHT';
+
+    return {
+      startT: actualStart,
+      endT: actualEnd,
+      duration: Math.max(0.5, actualEnd - actualStart),
+      frames: clipFrames,
+      events: clipEvents,
+      fallenLog: this.fallenLog.filter((b) => b.t <= actualEnd),
+      initialBlood: this.bloodLog.filter((b) => b.t < actualStart),
+      summary: {
+        titleTag,
+        waveLabel,
+        kills: stats.kills,
+        perfectKills: stats.perfectKills,
+        parries: stats.parries,
+        hasFlow: stats.flowTriggers > 0
+      }
+    };
+  }
+}
+
+export class ReplayPlayer {
+  constructor(clip, callbacks = {}) {
+    this.clip = clip;
+    this.cb = callbacks;
+    this.cameraMode = 'orbit'; // 'orbit' | 'low' | 'overhead'
+    this.loop = true;
+    this.restart();
+  }
+
+  restart() {
+    this.playing = true;
+    this.finished = false;
+    this.curT = this.clip.startT;
+    this.eventCursor = 0;
+    this.slowMoTimer = 0;
+    this.slowMoScale = 1.0;
+    this.cameraShake = 0;
+    this.orbitAngle = 0.55;
+    this.cb.onReset?.(this.clip);
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = mode;
+  }
+
+  togglePlay() {
+    if (this.finished) {
+      this.restart();
+      return true;
+    }
+    this.playing = !this.playing;
+    return this.playing;
+  }
+
+  getProgress() {
+    return Math.max(0, Math.min(1, (this.curT - this.clip.startT) / this.clip.duration));
+  }
+
+  update(dt) {
+    this.cameraShake = Math.max(0, this.cameraShake - dt * 4.5);
+
+    if (this.playing && !this.finished) {
+      if (this.slowMoTimer > 0) {
+        this.slowMoTimer = Math.max(0, this.slowMoTimer - dt);
+        const targetScale = this.slowMoTimer > 0 ? this.slowMoScale : 1.0;
+        this.currentScale = lerp(this.currentScale ?? 1.0, targetScale, Math.min(1, dt * 16));
+      } else {
+        this.currentScale = lerp(this.currentScale ?? 1.0, 1.0, Math.min(1, dt * 10));
+      }
+
+      const simDt = dt * (this.currentScale || 1.0);
+      this.curT += simDt;
+      this.orbitAngle += dt * (this.cameraMode === 'overhead' ? 0.22 : 0.30);
+
+      // Fire discrete FX/SFX events in exact chronological order
+      const evs = this.clip.events;
+      while (this.eventCursor < evs.length && evs[this.eventCursor].t <= this.curT) {
+        const ev = evs[this.eventCursor++];
+        this._dispatchEvent(ev);
+      }
+
+      if (this.curT >= this.clip.endT) {
+        if (this.loop) {
+          this.restart();
+        } else {
+          this.curT = this.clip.endT;
+          this.finished = true;
+          this.playing = false;
+          this.cb.onComplete?.();
+        }
+      }
+    }
+
+    return this._sampleState();
+  }
+
+  _dispatchEvent(ev) {
+    if (ev.type === 'cut') {
+      if (ev.lethal) {
+        this.slowMoTimer = 0.28;
+        this.slowMoScale = 0.26;
+        this.cameraShake = Math.max(this.cameraShake, 0.52);
+      } else if (ev.vitalBreak) {
+        this.slowMoTimer = 0.22;
+        this.slowMoScale = 0.34;
+        this.cameraShake = Math.max(this.cameraShake, 0.45);
+      }
+      this.cb.onCut?.(ev);
+    } else if (ev.type === 'parry') {
+      if (ev.quality === 'perfect' || ev.quality === true) {
+        this.slowMoTimer = Math.max(this.slowMoTimer, 0.13);
+        this.slowMoScale = Math.min(this.slowMoScale, 0.44);
+        this.cameraShake = Math.max(this.cameraShake, 0.42);
+      }
+      this.cb.onParry?.(ev);
+    } else if (ev.type === 'playerHit') {
+      this.slowMoTimer = ev.fatal ? 0.45 : 0.18;
+      this.slowMoScale = ev.fatal ? 0.24 : 0.45;
+      this.cameraShake = Math.max(this.cameraShake, 0.72);
+      this.cb.onPlayerHit?.(ev);
+    } else if (ev.type === 'flow') {
+      this.slowMoTimer = Math.max(this.slowMoTimer, 0.22);
+      this.slowMoScale = Math.min(this.slowMoScale, 0.35);
+      this.cb.onFlow?.(ev);
+    } else if (ev.type === 'dash') {
+      this.cb.onDash?.(ev);
+    }
+  }
+
+  _sampleState() {
+    const frames = this.clip.frames;
+    let hi = frames.length - 1;
+    let lo = 0;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].t < this.curT) lo = mid + 1;
+      else hi = mid;
+    }
+    const idxB = Math.max(0, Math.min(frames.length - 1, lo));
+    const idxA = Math.max(0, idxB - 1);
+    const fa = frames[idxA];
+    const fb = frames[idxB];
+    const span = fb.t - fa.t;
+    const alpha = span > 1e-4 ? Math.max(0, Math.min(1, (this.curT - fa.t) / span)) : 0;
+
+    // Interpolate player smoothly
+    const pa = fa.p;
+    const pb = fb.p;
+    const sameAction = pa.action === pb.action && pb.actionT >= pa.actionT;
+    const player = {
+      x: lerp(pa.x, pb.x, alpha),
+      z: lerp(pa.z, pb.z, alpha),
+      vx: lerp(pa.vx, pb.vx, alpha),
+      vz: lerp(pa.vz, pb.vz, alpha),
+      yaw: lerpAngle(pa.yaw, pb.yaw, alpha),
+      action: alpha < 0.5 ? pa.action : pb.action,
+      actionT: sameAction ? lerp(pa.actionT, pb.actionT, alpha) : (alpha < 0.5 ? pa.actionT : pb.actionT),
+      chamberFrac: pb.chamberFrac || 0.22,
+      slashAngle: sameAction ? lerpAngle(pa.slashAngle, pb.slashAngle, alpha) : (alpha < 0.5 ? pa.slashAngle : pb.slashAngle),
+      slashPower: lerp(pa.slashPower, pb.slashPower, alpha),
+      guardActive: alpha < 0.5 ? pa.guard : pb.guard,
+      guardBladeAngle: lerpAngle(pa.guardAngle, pb.guardAngle, alpha),
+      dashTimer: (alpha < 0.5 ? pa.dash : pb.dash) ? 0.15 : 0,
+      flowActive: alpha < 0.5 ? pa.flow : pb.flow,
+      hp: alpha < 0.5 ? pa.hp : pb.hp,
+      maxStamina: lerp(pa.maxStamina, pb.maxStamina, alpha),
+      bladeBlood: 0.4,
+      build: { blade: pb.blade || 'katana', passives: [] }
+    };
+
+    // Interpolate enemies matched by id
+    const mapB = new Map();
+    for (const eb of fb.es) mapB.set(eb.id, eb);
+    const enemies = [];
+    for (const ea of fa.es) {
+      const eb = mapB.get(ea.id);
+      if (eb) {
+        const sameSt = ea.st === eb.st && eb.stT >= ea.stT;
+        const atkAngle = (alpha < 0.5 ? ea.atkAngle : eb.atkAngle);
+        enemies.push({
+          id: ea.id,
+          archetype: ea.arch,
+          isBoss: ea.boss,
+          x: lerp(ea.x, eb.x, alpha),
+          z: lerp(ea.z, eb.z, alpha),
+          vx: lerp(ea.vx, eb.vx, alpha),
+          vz: lerp(ea.vz, eb.vz, alpha),
+          state: alpha < 0.5 ? ea.st : eb.st,
+          stateT: sameSt ? lerp(ea.stT, eb.stT, alpha) : (alpha < 0.5 ? ea.stT : eb.stT),
+          stateDur: eb.stDur || 0.5,
+          stance: alpha < 0.5 ? ea.stance : eb.stance,
+          currentAttack: atkAngle !== null ? {
+            angle: atkAngle,
+            isThrust: alpha < 0.5 ? ea.atkThrust : eb.atkThrust,
+            offhand: alpha < 0.5 ? ea.atkOff : eb.atkOff,
+            weight: alpha < 0.5 ? ea.atkWeight : eb.atkWeight
+          } : null,
+          deflectAngle: eb.defAngle || 0,
+          vitals: eb.vitals,
+          maxVitals: eb.maxVitals,
+          parryDir: eb.parryDir || 1
+        });
+      } else if (alpha < 0.65) {
+        enemies.push({
+          id: ea.id,
+          archetype: ea.arch,
+          isBoss: ea.boss,
+          x: ea.x,
+          z: ea.z,
+          vx: ea.vx,
+          vz: ea.vz,
+          state: ea.st,
+          stateT: ea.stT,
+          stateDur: ea.stDur || 0.5,
+          stance: ea.stance,
+          currentAttack: ea.atkAngle !== null ? {
+            angle: ea.atkAngle,
+            isThrust: ea.atkThrust,
+            offhand: ea.atkOff,
+            weight: ea.atkWeight
+          } : null,
+          deflectAngle: ea.defAngle || 0,
+          vitals: ea.vitals,
+          maxVitals: ea.maxVitals,
+          parryDir: ea.parryDir || 1
+        });
+      }
+    }
+
+    const fallenBlades = this.clip.fallenLog.filter((b) => b.t <= this.curT);
+
+    return {
+      isReplay: true,
+      active: true,
+      finished: false,
+      wave: fb.wave,
+      kills: fb.kills,
+      elapsed: this.curT,
+      cameraShake: this.cameraShake,
+      parryZoom: 0,
+      pivotTimer: 0,
+      targetSwitchTimer: 0,
+      player,
+      enemies,
+      enemy: enemies[0] || null,
+      waitingLine: [],
+      projectiles: [],
+      fallenBlades,
+      replayMeta: {
+        cameraMode: this.cameraMode,
+        orbitAngle: this.orbitAngle,
+        timeScale: this.currentScale || 1.0,
+        progress: this.getProgress(),
+        summary: this.clip.summary
+      }
+    };
+  }
+}
