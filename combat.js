@@ -2089,7 +2089,7 @@ export class CombatEngine {
           p.fatigue = Math.max(0, (p.fatigue || 0) - 8);
           p.stamina = this._breathCap();
         }
-        if (this.perfectStreak === 5 && !this.flowSealEarned) {
+        if (this.perfectStreak === 5 && !this.flowSealEarned && !this.endlessMode && this.wave <= VICTORY_WAVE) {
           this.flowSealEarned = true;
           triggeredFlowSeal = true;
         }
@@ -2551,7 +2551,8 @@ export class CombatEngine {
         this._resolvePlayerAttackHit();
       }
       const mutualKill = this.kills > killsBefore || (this.elapsed - this.lastKillElapsed) <= 0.65;
-      if (mutualKill) {
+      // All Collector Seals are earned strictly within the 10-wave trial (never in Endless Waves 11+)
+      if (mutualKill && !this.endlessMode && this.wave <= VICTORY_WAVE) {
         this.aiuchiEarned = true;
       }
 

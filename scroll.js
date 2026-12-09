@@ -966,7 +966,7 @@ function drawHankoSeal(ctx, cx, cy, size, rng) {
   ctx.restore();
 }
 
-// Authoritative registry of all 13 Swordmaster Collector Seals (for scrolls + Seals Vault UI!)
+// Authoritative registry of all 14 Swordmaster Collector Seals (all earned strictly within Waves 1–10!)
 export const SEAL_CATALOG = [
   { id: 'musashi',    kanji: '武蔵',  label: 'MUSASHI',  shape: 'oval',      color: '#9c2519', inverted: false, hint: 'Beat Wave 10 with Bokken + Zanshin' },
   { id: 'muramasa',   kanji: '妖刀',  label: 'MURAMASA', shape: 'cartouche', color: '#7d0e15', inverted: true,  hint: 'Beat Wave 10 wielding cursed Muramasa' },
@@ -979,8 +979,9 @@ export const SEAL_CATALOG = [
   { id: 'master',     kanji: '達人',  label: 'MASTER',   shape: 'square',    color: '#1e3a5f', inverted: true,  hint: 'Beat Wave 10 on Master difficulty' },
   { id: 'kensei',     kanji: '剣聖',  label: 'KENSEI',   shape: 'square',    color: '#8a1218', inverted: true,  hint: 'Beat Wave 10 on Kensei difficulty' },
   { id: 'breeze',     kanji: '微風',  label: 'BREEZE',   shape: 'circle',    color: '#386f66', inverted: false, hint: 'Reach Wave 5 without taking a single hit' },
-  { id: 'flow',       kanji: '無碍',  label: 'FLOW',     shape: 'oval',      color: '#a87618', inverted: true,  hint: '5 consecutive uncontested kills in one run' },
-  { id: 'aiuchi',     kanji: '相討',  label: 'AIUCHI',   shape: 'cartouche', color: '#7a1622', inverted: true,  hint: 'Fell a rival on the exact blow that slays you' }
+  { id: 'flawless',   kanji: '無傷',  label: 'FLAWLESS', shape: 'circle',    color: '#b5841d', inverted: true,  hint: 'Beat Wave 10 without taking a single hit' },
+  { id: 'flow',       kanji: '無碍',  label: 'FLOW',     shape: 'oval',      color: '#a87618', inverted: true,  hint: '5 consecutive uncontested kills within Waves 1–10' },
+  { id: 'aiuchi',     kanji: '相討',  label: 'AIUCHI',   shape: 'cartouche', color: '#7a1622', inverted: true,  hint: 'Fell a rival on the blow that slays you (Waves 1–10)' }
 ];
 
 const SEAL_BY_ID = new Map(SEAL_CATALOG.map((s) => [s.id, s]));
@@ -1021,20 +1022,21 @@ export function getVictorySeals(combat) {
     if (snap.duoMode) push('duo_master');
     if (snap.difficulty === 'master') push('master');
     if (snap.difficulty === 'kensei') push('kensei');
+    if ((snap.damageTaken ?? 1) === 0) push('flawless');
   }
 
-  // Breeze: Reached Wave 5 without taking a single hit (awarded on Wave 5+ scrolls too!)
-  if (combat?.breezeEarned || ((combat?.wave || 1) >= 5 && (combat?.stats?.damageTaken ?? 1) === 0)) {
+  // Breeze: Reached Wave 5 without taking a single hit (strictly within Waves 1–10)
+  if (combat?.breezeEarned || (!combat?.endlessMode && (combat?.wave || 1) >= 5 && (combat?.wave || 1) <= 10 && (combat?.stats?.damageTaken ?? 1) === 0)) {
     push('breeze');
   }
 
-  // Aiuchi (Mutual Strike): Killed an enemy at the exact same moment you fell!
+  // Aiuchi (Mutual Strike): Killed an enemy at the exact same moment you fell within Waves 1–10
   if (combat?.aiuchiEarned) {
     push('aiuchi');
   }
 
-  // Flow (Unobstructed): 5 consecutive uncontested kills without an enemy parrying once
-  if (combat?.flowSealEarned || (combat?.bestPerfectStreak || 0) >= 5) {
+  // Flow (Unobstructed): 5 consecutive uncontested kills earned strictly within Waves 1–10
+  if (combat?.flowSealEarned) {
     push('flow');
   }
 
@@ -1331,9 +1333,18 @@ export function renderRunScroll(combat, quote = '') {
     });
   }
 
-  for (const b of (trace.blood || [])) {
+  // Adaptive blood thinning on massive Endless runs (>35 splashes) so the center stays calligraphic instead of solid red!
+  const bloodList = trace.blood || [];
+  const bloodCount = bloodList.length;
+  const bloodCrowding = Math.max(0, Math.min(1, (bloodCount - 35) / 110));
+  const bloodFieldScale = bloodCount <= 35 ? 1.0 : Math.max(0.26, Math.sqrt(35 / bloodCount));
+  for (let i = 0; i < bloodCount; i++) {
+    const b = bloodList[i];
     const p = toCanvas(b);
-    depositBloodIntoField(field, p.x, p.y, b.dirX || 0, b.dirZ || 1, b.intensity || 1, Boolean(b.isPlayer), rng);
+    const prog = bloodCount > 1 ? i / (bloodCount - 1) : 1;
+    // Older Endless blood washes dry/fade softly into the washi while recent kills & player hits stay vivid
+    const ageFade = b.isPlayer ? 1.0 : (1.0 - bloodCrowding * 0.55 * (1 - prog * prog));
+    depositBloodIntoField(field, p.x, p.y, b.dirX || 0, b.dirZ || 1, (b.intensity || 1) * bloodFieldScale * ageFade, Boolean(b.isPlayer), rng);
   }
   if (trace.deathPos) {
     const dp = toCanvas(trace.deathPos);
@@ -1419,9 +1430,15 @@ export function renderRunScroll(combat, quote = '') {
   ctx.drawImage(bloodCanvas, 0, 0, W, H);
   ctx.restore();
 
-  for (const b of (trace.blood || [])) {
+  const dropKeepChance = bloodCount <= 40 ? 1.0 : Math.max(0.28, 40 / bloodCount);
+  for (let i = 0; i < bloodCount; i++) {
+    const b = bloodList[i];
+    const isRecent = i >= bloodCount - 28;
+    // On huge Endless runs, keep player wounds & recent waves crisp while thinning older droplet clusters so washi breathes
+    if (!b.isPlayer && !isRecent && rng() > dropKeepChance) continue;
     const p = toCanvas(b);
-    paintCrispBloodDroplets(ctx, p.x, p.y, b.dirX || 0, b.dirZ || 1, b.intensity || 1, Boolean(b.isPlayer), rng);
+    const dropScale = b.isPlayer ? 1.0 : (isRecent ? (1.0 - bloodCrowding * 0.25) : Math.max(0.45, bloodFieldScale));
+    paintCrispBloodDroplets(ctx, p.x, p.y, b.dirX || 0, b.dirZ || 1, (b.intensity || 1) * dropScale, Boolean(b.isPlayer), rng);
   }
   if (trace.deathPos) {
     const dp = toCanvas(trace.deathPos);
