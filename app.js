@@ -107,6 +107,9 @@ const recTimeEl = document.getElementById('rec-time');
 const btnMute = document.getElementById('btn-mute');
 const btnFullscreen = document.getElementById('btn-fullscreen');
 const btnStart = document.getElementById('btn-start');
+const btnPauseMenu = document.getElementById('btn-pause-menu');
+const btnResultMenu = document.getElementById('btn-result-menu');
+const btnVictoryMenu = document.getElementById('btn-victory-menu');
 const modeToggleEl = document.querySelector('.mode-toggle');
 const btnModeSolo = document.getElementById('btn-mode-solo');
 const btnModeDuo = document.getElementById('btn-mode-duo');
@@ -676,6 +679,7 @@ function startDuel() {
   requestDesktopFullscreen();
   duelPausedInMenu = false;
   if (btnStart) btnStart.textContent = 'DRAW';
+  if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
   if (diffToggleEl) diffToggleEl.classList.remove('hidden');
   if (btnSeals) btnSeals.classList.remove('hidden');
@@ -709,6 +713,7 @@ function resumeDuel() {
   requestDesktopFullscreen();
   duelPausedInMenu = false;
   if (btnStart) btnStart.textContent = 'DRAW';
+  if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
   if (diffToggleEl) diffToggleEl.classList.remove('hidden');
   if (btnSeals) btnSeals.classList.remove('hidden');
@@ -733,6 +738,7 @@ function showMenu() {
     duelPausedInMenu = true;
     combat.paused = true;
     if (btnStart) btnStart.textContent = 'RESUME';
+    if (btnPauseMenu) btnPauseMenu.classList.remove('hidden');
     if (modeToggleEl) modeToggleEl.classList.add('hidden');
     if (diffToggleEl) diffToggleEl.classList.add('hidden');
     if (btnSeals) btnSeals.classList.add('hidden');
@@ -740,10 +746,12 @@ function showMenu() {
     duelPausedInMenu = false;
     combat.active = false;
     if (btnStart) btnStart.textContent = 'DRAW';
+    if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
     if (modeToggleEl) modeToggleEl.classList.remove('hidden');
     if (diffToggleEl) diffToggleEl.classList.remove('hidden');
     if (btnSeals) btnSeals.classList.remove('hidden');
     updateSealsMenuCounter();
+    syncModeToggleUi();
   }
 
   input.setEnabled(false);
@@ -882,10 +890,27 @@ async function saveRunScroll() {
   }
 }
 
+function returnToMainMenu() {
+  if (activeReplay) closeHighlightReplay();
+  duelPausedInMenu = false;
+  combat.reset();
+  replayRecorder.reset();
+  scene.setPlayerBlade(combat.player.build.blade || 'katana');
+  scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  renderBuildGlyphs(combat.player.build);
+  updateHud();
+  fxCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  fxHasPixels = false;
+  showMenu();
+}
+
 btnStart?.addEventListener('click', () => {
   if (duelPausedInMenu) resumeDuel();
   else startDuel();
 });
+btnPauseMenu?.addEventListener('click', returnToMainMenu);
+btnResultMenu?.addEventListener('click', returnToMainMenu);
+btnVictoryMenu?.addEventListener('click', returnToMainMenu);
 document.getElementById('btn-rematch').addEventListener('click', startDuel);
 document.getElementById('btn-endless')?.addEventListener('click', continueEndless);
 document.getElementById('btn-victory-again')?.addEventListener('click', startDuel);

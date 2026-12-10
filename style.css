@@ -1290,6 +1290,32 @@ html, body {
   transform: scale(0.98);
 }
 
+.ghost-menu-btn {
+  appearance: none;
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: transparent;
+  color: rgba(242, 236, 225, 0.68);
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.ghost-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(234, 185, 98, 0.32);
+  color: var(--ink);
+}
+
+.ghost-menu-btn:active {
+  transform: scale(0.98);
+}
+
 .wave-sub {
   margin-top: 6px;
   font-size: 11px;
