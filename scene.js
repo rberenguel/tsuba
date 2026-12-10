@@ -4385,7 +4385,7 @@ export class DuelScene {
     if (!rig.root.visible) return;
 
     rig.root.position.set(e.x, 0, e.z);
-    // Face player (+Z points toward player, +X points to player's left)
+    // Face player (+Z points toward player, +X points to player's screen right, +Y points up)
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     rig.root.rotation.y = yaw;
 
@@ -4412,8 +4412,11 @@ export class DuelScene {
     let orz = 0.40;
 
     const atk = e.currentAttack;
-    const dirX = atk ? Math.cos(atk.angle) : 1;
+    // Screen cut travels (+cos(angle), +sin(angle)) with +X=right, +Y=down;
+    // in rival 3D local space (+X=screen right, +Y=up), the cut's origin/chamber side is (-cos, +sin).
+    const dirX = atk ? -Math.cos(atk.angle) : -1;
     const dirY = atk ? Math.sin(atk.angle) : 0.6;
+    const bladeRz = Math.atan2(-dirX, dirY);
     const isOffhandAtk = Boolean(atk && atk.offhand && rig.offhandPivot);
 
     if (e.state === 'defeated') {
@@ -4460,7 +4463,7 @@ export class DuelScene {
         oz = -0.14 * ease;
         orx = 0.30 - dirY * 0.38 * ease;
         ory = dirX * 0.42 * ease;
-        orz = (atk.angle - Math.PI * 0.5) * ease;
+        orz = bladeRz * ease;
       } else if (arch === 'yari') {
         if (atk.isThrust) {
           // Draw the long spear shaft straight back, silver tip dead-center
@@ -4486,7 +4489,7 @@ export class DuelScene {
         sz = -0.26 * ease;
         rx = 0.12 - dirY * 0.55 * ease;
         ry = dirX * 0.48 * ease;
-        rz = (atk.angle - Math.PI * 0.5) * ease;
+        rz = bladeRz * ease;
       } else if (atk.isThrust) {
         // Drawn straight back, tip aimed directly at player
         sx = 0.0;
@@ -4502,7 +4505,7 @@ export class DuelScene {
         sz = -0.18 * ease;
         rx = 0.25 - dirY * 0.45 * ease;
         ry = dirX * 0.45 * ease;
-        rz = (atk.angle - Math.PI * 0.5) * ease;
+        rz = bladeRz * ease;
       }
     } else if (e.state === 'strike' && atk) {
       const t = Math.min(1, e.stateT);
@@ -4522,7 +4525,7 @@ export class DuelScene {
         oz = 0.18 + Math.sin(t * Math.PI) * 0.46;
         orx = 0.96 + Math.sin(t * Math.PI) * 0.38;
         ory = dirX * 0.48 * sweep;
-        orz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.32;
+        orz = bladeRz + (1 - sweep) * 0.32;
       } else if (arch === 'yari') {
         if (atk.isThrust) {
           const poke = Math.sin(t * Math.PI);
@@ -4546,7 +4549,7 @@ export class DuelScene {
         sz = 0.16 + Math.sin(t * Math.PI) * 0.56;
         rx = 1.02 + Math.sin(t * Math.PI) * 0.46;
         ry = dirX * 0.55 * sweep;
-        rz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.38;
+        rz = bladeRz + (1 - sweep) * 0.38;
       } else if (atk.isThrust) {
         const poke = Math.sin(t * Math.PI);
         sx = 0;
@@ -4562,7 +4565,7 @@ export class DuelScene {
         sz = 0.14 + Math.sin(t * Math.PI) * 0.48;
         rx = 0.95 + Math.sin(t * Math.PI) * 0.42;
         ry = dirX * 0.5 * sweep;
-        rz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.35;
+        rz = bladeRz + (1 - sweep) * 0.35;
       }
     } else if (e.state === 'deflect') {
       // Physically snap the floating weapon across the player's cut line to intercept steel!
@@ -4573,7 +4576,7 @@ export class DuelScene {
       sz = 0.42 - kick * 0.14;
       rx = arch === 'yari' ? 0.68 : 0.22;
       ry = 0.0;
-      rz = (e.deflectAngle - Math.PI * 0.5) + kick * 0.18;
+      rz = (Math.PI * 0.5 - e.deflectAngle) - kick * 0.18;
       glintOpacity = 0;
     } else if (e.state === 'recover') {
       if (arch === 'yari') {
