@@ -5184,19 +5184,31 @@ export class DuelScene {
       entry.ribbon.sample(this._tmpEBase, this._tmpETip, eSlashing, eRibbonColor, 0.025, simDt > 0.01 ? 1 : 0);
     }
 
-    // Cinematic out-of-body camera orbiting the live duel centroid
+    // Cinematic out-of-body camera orbiting the live duel centroid (auto-frames all fighters cleanly on portrait mobile!)
     const p = state.player;
     let focusX = p.x;
     let focusZ = p.z;
+    let spread = 0;
     if (activeEnemies.length > 0) {
-      let nearest = activeEnemies[0];
-      let bestD = Infinity;
+      let sumX = p.x * 1.4;
+      let sumZ = p.z * 1.4;
+      let wSum = 1.4;
       for (const en of activeEnemies) {
         const d = Math.hypot(en.x - p.x, en.z - p.z);
-        if (d < bestD) { bestD = d; nearest = en; }
+        const w = d < 5.5 ? 1.0 : 0.35;
+        sumX += en.x * w;
+        sumZ += en.z * w;
+        wSum += w;
       }
-      focusX = p.x * 0.62 + nearest.x * 0.38;
-      focusZ = p.z * 0.62 + nearest.z * 0.38;
+      focusX = sumX / wSum;
+      focusZ = sumZ / wSum;
+
+      // Measure horizontal spread from centroid so 2v1 rivals never get cropped off narrow portrait edges!
+      spread = Math.hypot(p.x - focusX, p.z - focusZ);
+      for (const en of activeEnemies) {
+        const d = Math.hypot(en.x - focusX, en.z - focusZ);
+        if (d < 4.5 && d > spread) spread = d;
+      }
     }
 
     if (!this._replayCamFocus) {
@@ -5209,23 +5221,27 @@ export class DuelScene {
 
     const mode = state.replayMeta?.cameraMode || 'orbit';
     const orb = state.replayMeta?.orbitAngle || 0.55;
-    const slowZoom = (1 - Math.min(1, scale)) * 0.68;
+    const aspect = Math.max(0.42, this.camera.aspect || 1);
+    const isPortrait = aspect < 0.85;
+    // Portrait phones have ~1/3 the horizontal FOV of landscape desktop — pull camera back & widen vFOV cleanly
+    const portraitPull = isPortrait ? Math.min(1.88, 0.92 / aspect) : 1.0;
+    const spreadPull = Math.max(0, spread - 1.0) * (isPortrait ? 0.95 : 0.42);
     let camRad, camH, lookY, targetFov;
     if (mode === 'low') {
-      camRad = 4.25 - slowZoom * 0.7;
-      camH = 1.08;
-      lookY = 1.28;
-      targetFov = 52;
+      camRad = 4.35 * portraitPull + spreadPull;
+      camH = isPortrait ? 1.65 : 1.08;
+      lookY = 1.24;
+      targetFov = isPortrait ? 60 : 52;
     } else if (mode === 'overhead') {
-      camRad = 4.65 - slowZoom * 0.5;
-      camH = 6.10;
+      camRad = 4.65 * Math.min(1.45, portraitPull) + spreadPull * 0.65;
+      camH = isPortrait ? 8.2 : 6.10;
       lookY = 0.65;
-      targetFov = 50;
+      targetFov = isPortrait ? 58 : 50;
     } else {
-      camRad = 5.15 - slowZoom;
-      camH = 2.55 - slowZoom * 0.25;
-      lookY = 1.15;
-      targetFov = 50;
+      camRad = 5.10 * portraitPull + spreadPull;
+      camH = (isPortrait ? 3.55 : 2.55) + spreadPull * 0.25;
+      lookY = 1.10;
+      targetFov = isPortrait ? 60 : 50;
     }
 
     const shake = (state.cameraShake || 0) * 0.09;

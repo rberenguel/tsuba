@@ -965,8 +965,9 @@ function drawReplayCompositeFrame(clip) {
   // Draw live 3D courtyard canvas centered cleanly
   ctx.drawImage(sceneCanvas, 0, 0, w, h);
 
-  // Subtle Kurosawa top & bottom cinema letterbox bars + minimalist colophon
-  const barH = Math.round(h * 0.085);
+  // Subtle Kurosawa top & bottom cinema letterbox bars + minimalist colophon (proportionate on portrait phones!)
+  const isPortrait = h > w;
+  const barH = Math.round(h * (isPortrait ? 0.056 : 0.085));
   ctx.fillStyle = 'rgba(6, 7, 11, 0.94)';
   ctx.fillRect(0, 0, w, barH);
   ctx.fillRect(0, h - barH, w, barH);
@@ -982,17 +983,17 @@ function drawReplayCompositeFrame(clip) {
 
   const sum = clip?.summary;
   ctx.fillStyle = '#eab962';
-  ctx.font = `700 ${Math.max(13, Math.round(w * 0.024))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+  ctx.font = `700 ${Math.max(13, Math.round(w * (isPortrait ? 0.032 : 0.024)))}px -apple-system, BlinkMacSystemFont, sans-serif`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText('T S U B A  ·  影', Math.round(w * 0.04), Math.round(h - barH * 0.5));
+  ctx.fillText('T S U B A  ·  影', Math.round(w * 0.045), Math.round(h - barH * 0.5));
 
   if (sum) {
     ctx.fillStyle = 'rgba(242, 236, 225, 0.78)';
-    ctx.font = `600 ${Math.max(11, Math.round(w * 0.019))}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.font = `600 ${Math.max(11, Math.round(w * (isPortrait ? 0.026 : 0.019)))}px -apple-system, BlinkMacSystemFont, sans-serif`;
     ctx.textAlign = 'right';
     const meta = `${sum.waveLabel}  ·  斬 ${sum.kills}  ·  見切 ${sum.parries}`;
-    ctx.fillText(meta, Math.round(w * 0.96), Math.round(h - barH * 0.5));
+    ctx.fillText(meta, Math.round(w * 0.955), Math.round(h - barH * 0.5));
   }
 }
 

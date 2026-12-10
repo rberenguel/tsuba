@@ -158,6 +158,12 @@ export const DIFFICULTY_LEVELS = {
     maxHitCap: 48,
     maxHitGlassCap: 65,
     killHealMult: 1.0,
+    bindWoundsHeal: 100,
+    parryStaggerMult: 1.0,
+    guardPerfectMult: 1.0,
+    sharpOffset: 0,
+    clashRatioAdd: 0,
+    interruptWindow: 0.36,
     bossVitalBonus: 0,
     vetWave: 16,
     vetBaseChance: 0.06
@@ -166,41 +172,53 @@ export const DIFFICULTY_LEVELS = {
     id: 'master',
     kanji: '達人',
     label: 'Master',
-    windupMult: 0.86,
-    speedMult: 1.10,
-    recoveryMult: 0.86,
-    cooldownMult: 0.85,
-    aggroAdd: 0.08,
-    blockAdd: 0.07,
-    feintAdd: 0.07,
-    comboAdd: 0.08,
-    damageMult: 1.20,
-    maxHitCap: 54,
-    maxHitGlassCap: 70,
+    windupMult: 0.78,
+    speedMult: 1.15,
+    recoveryMult: 0.78,
+    cooldownMult: 0.74,
+    aggroAdd: 0.14,
+    blockAdd: 0.12,
+    feintAdd: 0.14,
+    comboAdd: 0.16,
+    damageMult: 1.28,
+    maxHitCap: 56,
+    maxHitGlassCap: 72,
     killHealMult: 0.50,
+    bindWoundsHeal: 85,
+    parryStaggerMult: 0.66,
+    guardPerfectMult: 0.80,
+    sharpOffset: 0.05,
+    clashRatioAdd: 0.06,
+    interruptWindow: 0.26,
     bossVitalBonus: 1,
-    vetWave: 11,
-    vetBaseChance: 0.16
+    vetWave: 8,
+    vetBaseChance: 0.24
   },
   kensei: {
     id: 'kensei',
     kanji: '剣聖',
     label: 'Kensei',
-    windupMult: 0.76,
-    speedMult: 1.18,
-    recoveryMult: 0.78,
-    cooldownMult: 0.72,
-    aggroAdd: 0.14,
-    blockAdd: 0.13,
-    feintAdd: 0.14,
-    comboAdd: 0.14,
-    damageMult: 1.42,
-    maxHitCap: 62,
-    maxHitGlassCap: 76,
+    windupMult: 0.64,
+    speedMult: 1.24,
+    recoveryMult: 0.66,
+    cooldownMult: 0.56,
+    aggroAdd: 0.22,
+    blockAdd: 0.20,
+    feintAdd: 0.24,
+    comboAdd: 0.26,
+    damageMult: 1.55,
+    maxHitCap: 66,
+    maxHitGlassCap: 82,
     killHealMult: 0,
-    bossVitalBonus: 1,
-    vetWave: 6,
-    vetBaseChance: 0.28
+    bindWoundsHeal: 55,
+    parryStaggerMult: 0.46,
+    guardPerfectMult: 0.64,
+    sharpOffset: 0.10,
+    clashRatioAdd: 0.12,
+    interruptWindow: 0.18,
+    bossVitalBonus: 2,
+    vetWave: 3,
+    vetBaseChance: 0.38
   }
 };
 
@@ -538,9 +556,10 @@ export class CombatEngine {
         }
       } else if (up.id === 'bind_wounds') {
         this.stats.usedBindWounds = true;
-        p.maxStamina = 100;
+        const healAmt = this._diffSpec().bindWoundsHeal ?? 100;
+        p.maxStamina = healAmt >= 100 ? 100 : Math.min(100, p.maxStamina + healAmt);
         p.fatigue = 0;
-        p.stamina = 100;
+        p.stamina = p.maxStamina;
         p.bladeBlood = 0;
         this.cb.onCallout?.('癒', 'gold');
       }
@@ -594,14 +613,14 @@ export class CombatEngine {
 
     const rawWindup = Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * endlessWindupMult * spec.windupMult;
     return {
-      windupScale: Math.max(0.56, rawWindup) * (isDuoFight ? duoWindup : 1.0),
+      windupScale: Math.max(0.48, rawWindup) * (isDuoFight ? duoWindup : 1.0),
       aggression: Math.min(0.99, 0.68 + w * 0.025 + bossBoost + spec.aggroAdd) * (isDuoFight ? duoAggro : 1.0),
       blockChance: Math.min(0.62 + eLerp * 0.12 + spec.blockAdd, 0.34 + w * 0.024 + bossBoost + spec.blockAdd) * (isDuoFight ? duoBlock : 1.0),
       feintChance: (w >= 2 || spec.feintAdd > 0 ? Math.min(0.30 + eLerp * 0.14 + spec.feintAdd, Math.max(0, w - 1) * 0.032 + spec.feintAdd) : 0) * (isDuoFight ? duoFeint : 1.0),
       comboChance: Math.min(0.62 + eLerp * 0.16 + spec.comboAdd, 0.22 + w * 0.035 + spec.comboAdd) * (isDuoFight ? duoCombo : 1.0),
       speed: Math.min(3.15 + eLerp * 0.45, 2.38 + w * 0.065) * spec.speedMult * (isDuoFight ? duoSpeed : 1.0),
       damageScale: (1.0 + Math.min(1.25, endless * 0.065)) * spec.damageMult,
-      recoveryScale: Math.max(0.64, (1.0 - endless * 0.02) * spec.recoveryMult),
+      recoveryScale: Math.max(0.55, (1.0 - endless * 0.02) * spec.recoveryMult),
       globalCooldown: (isDuoFight
         ? Math.max(0.42, 0.72 - endless * 0.024)
         : Math.max(0.26, 0.40 - endless * 0.012)) * spec.cooldownMult
@@ -1162,7 +1181,8 @@ export class CombatEngine {
     const enemyMomentum = effectiveWeight * (e.state === 'strike' ? 1.12 : 0.94);
     const clashRatio = playerMomentum / enemyMomentum;
 
-    const sharpWindupT = atk.isThrust ? 0.56 : 0.66;
+    const spec = this._diffSpec();
+    const sharpWindupT = (atk.isThrust ? 0.56 : 0.66) + (spec.sharpOffset || 0);
     const sharpTiming =
       (e.state === 'windup' && e.stateT >= sharpWindupT) ||
       (e.state === 'strike' && e.stateT <= 0.65);
@@ -1181,7 +1201,8 @@ export class CombatEngine {
     };
 
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
-    if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
+    const ratioReq = 0.90 + (spec.clashRatioAdd || 0);
+    if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08 + (spec.clashRatioAdd || 0))) && clashRatio >= ratioReq && sharpTiming) {
       commitParry();
       this._triggerPerfectParry(e);
       return true;
@@ -1205,12 +1226,13 @@ export class CombatEngine {
     const e = target || this.enemy;
     const bs = this._bladeStats();
 
+    const spec = this._diffSpec();
     e.attackResolved = true;
     e.state = 'recover';
-    e.stateDur = bs.parryKnockback ? 0.42 : 0.24;
+    e.stateDur = (bs.parryKnockback ? 0.42 : 0.24) * spec.recoveryMult;
     e.stateTimer = e.stateDur;
     e.stateT = 0;
-    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.36);
+    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.36 * spec.cooldownMult);
 
     if (bs.parryKnockback) {
       const dx = e.x - p.x;
@@ -1281,6 +1303,8 @@ export class CombatEngine {
     const e = target || this.enemy;
     const bs = this._bladeStats();
 
+    const spec = this._diffSpec();
+    const staggerMult = spec.parryStaggerMult ?? 1.0;
     const wasHeavy = (e.currentAttack?.weight || 1.0) >= 1.5;
     const kuzushiBonus = this._hasPassive('kuzushi') ? 0.48 : 0;
     const bladeStaggerBonus = bs.parryStaggerBonus || 0;
@@ -1288,12 +1312,12 @@ export class CombatEngine {
 
     e.attackResolved = true;
     e.state = 'parried';
-    e.stateDur = (wasHeavy ? 0.76 : 0.60) + extraStagger;
+    e.stateDur = ((wasHeavy ? 0.76 : 0.60) + extraStagger) * staggerMult;
     e.stateTimer = e.stateDur;
     e.stateT = 0;
     e.comboLeft = 0;
     e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
-    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.50);
+    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.50 * spec.cooldownMult);
 
     // Bokken knocks parried rivals back with heavy oak force; steel redirection pulls heavy Odachi into counter range!
     if (bs.parryKnockback) {
@@ -1324,7 +1348,7 @@ export class CombatEngine {
       p.actionT = 0;
       p.actionDur = 0.14;
     }
-    p.counterWindow = (wasHeavy ? 0.80 : 0.66) + extraStagger;
+    p.counterWindow = ((wasHeavy ? 0.80 : 0.66) + extraStagger) * staggerMult;
     // Mushin (No-Mind): zero chamber time on next counter-cut + extra breath recovery
     const hasMushin = this._hasPassive('mushin');
     if (hasMushin) {
@@ -1872,6 +1896,7 @@ export class CombatEngine {
     const isOneCut = Boolean(this._hasPassive('one_cut') && !thrustIntoAttack);
     const piercedGuardWithOneCut = isOneCut && this._enemyGuardCovers(p, e) && e.state === 'idle';
     p.isSwallowCut = false;
+    const interruptWin = this._diffSpec().interruptWindow ?? 0.36;
     const enemyVulnerable =
       isSwallow ||
       isOneCut ||
@@ -1880,7 +1905,7 @@ export class CombatEngine {
       e.state === 'recover' ||
       p.counterWindow > 0 ||
       (!isThrust && !exhausted && e.state === 'strike') ||
-      (!isThrust && !exhausted && !e.isRiposteAttack && e.state === 'windup' && e.stateT < 0.36);
+      (!isThrust && !exhausted && !e.isRiposteAttack && e.state === 'windup' && e.stateT < interruptWin);
 
     if (!enemyVulnerable) {
       const covered = this._enemyGuardCovers(p, e);
@@ -2604,7 +2629,8 @@ export class CombatEngine {
 
       if (aligned) {
         const heldMs = performance.now() - p.guardStartTime;
-        const perfectMs = this._hasPassive('iron_tsuba') ? 290 : 210;
+        const guardMult = this._diffSpec().guardPerfectMult ?? 1.0;
+        const perfectMs = (this._hasPassive('iron_tsuba') ? 290 : 210) * guardMult;
         if (heldMs <= perfectMs) {
           this._triggerPerfectParry(e);
           return;
