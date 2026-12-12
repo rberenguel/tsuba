@@ -169,7 +169,7 @@ export const DIFFICULTY_LEVELS = {
     interruptWindow: 0.36,
     bossVitalBonus: 0,
     bossArmorMinWave: 10,
-    bossArmorHp: 2,
+    bossArmorHp: 3,
     bossArmorReknit: false,
     vetWave: 16,
     vetBaseChance: 0.06
@@ -198,7 +198,7 @@ export const DIFFICULTY_LEVELS = {
     interruptWindow: 0.26,
     bossVitalBonus: 1,
     bossArmorMinWave: 5,
-    bossArmorHp: 2,
+    bossArmorHp: 3,
     bossArmorReknit: true,
     vetWave: 8,
     vetBaseChance: 0.24
@@ -227,7 +227,7 @@ export const DIFFICULTY_LEVELS = {
     interruptWindow: 0.18,
     bossVitalBonus: 2,
     bossArmorMinWave: 5,
-    bossArmorHp: 3,
+    bossArmorHp: 4,
     bossArmorReknit: true,
     vetWave: 3,
     vetBaseChance: 0.38
@@ -257,7 +257,7 @@ export const DIFFICULTY_LEVELS = {
     interruptWindow: 0.24,
     bossVitalBonus: 1,
     bossArmorMinWave: 1,
-    bossArmorHp: 3,
+    bossArmorHp: 4,
     bossArmorReknit: true,
     vetWave: 6,
     vetBaseChance: 0.28
@@ -837,8 +837,8 @@ export class CombatEngine {
     let armor = null;
     if (spec.armored || this.debugArmorAll || isArmoredSoloBoss) {
       const plateMaxHp = bossSpec
-        ? (spec.bossArmorHp || 3)
-        : (maxVitals >= 2 ? 3 : 2);
+        ? (spec.bossArmorHp || 4)
+        : (maxVitals >= 2 ? 4 : 3);
       armor = {};
       for (const z of ARMOR_ZONES) {
         armor[z] = { hp: plateMaxHp, maxHp: plateMaxHp };
@@ -2317,7 +2317,9 @@ export class CombatEngine {
           p.build?.blade === 'nodachi' ||
           (p.lungeBoost >= 0.55 && p.slashPower >= 1.15);
         const plateDmg = (zone === 'glance' && !isRiposteHit) ? 1 : (heavyBreaker ? 2 : 1);
-        plate.hp = Math.max(0, plate.hp - plateDmg);
+        const wasPristine = plate.hp >= plate.maxHp;
+        // Pristine plates ALWAYS crack first (min 2 hits to shatter open, never 1-shotted!)
+        plate.hp = wasPristine ? Math.max(1, plate.hp - plateDmg) : Math.max(0, plate.hp - plateDmg);
         p.counterWindow = 0;
         this.stats.hits += 1;
 
@@ -2443,7 +2445,7 @@ export class CombatEngine {
       // On Master / Kensei / Shura 1v1 bosses, breaking a vital re-knits the breached plate to cracked HP in a surge of spirit light!
       if (e.isBoss && e.armor && this._diffSpec().bossArmorReknit && breachedArmorZone && e.armor[breachedArmorZone]) {
         const bp = e.armor[breachedArmorZone];
-        bp.hp = Math.max(1, bp.maxHp - 1);
+        bp.hp = Math.max(2, bp.maxHp - 1);
       }
 
       p.bladeBlood = Math.min(1, p.bladeBlood + 0.45);
