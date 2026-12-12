@@ -1466,7 +1466,7 @@ class SparkSystem {
     }
   }
 
-  // Emit a single live crackling ember spitting out of a fractured Shardplate seam
+  // Emit a single live crackling ember spitting out of a fractured armor seam
   emitCrackEmber(origin, isBoss = false) {
     if (this.sparks.length >= this.maxSparks) this.sparks.shift();
     const ang = Math.random() * Math.PI * 2;
@@ -2465,7 +2465,7 @@ function buildOniFaceOverlay(seed = 1, isBoss = false, armored = false) {
   return { mesh, mat, tex };
 }
 
-// --- FLOATING LUMINOUS Ō-YOROI SHARDPLATE (Shura Mode: 6 Left/Right Sculpted 3D Zones) ---
+// --- FLOATING LUMINOUS Ō-YOROI ARMOR (Shura Mode: 6 Left/Right Sculpted 3D Zones) ---
 function createYoroiPlateMaterial(isBoss = false, seed = 1) {
   const baseCol = isBoss ? new THREE.Color(0x2a0c12) : new THREE.Color(0x0b1326);
   const glowCol = isBoss ? new THREE.Color(0xffc85c) : new THREE.Color(0x6ee4ff);
@@ -2549,7 +2549,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
         return fract(sin(p) * 43758.5453123);
       }
 
-      // 3D Voronoi cell-edge distance -> crisp jagged crystalline Shardplate fracture seams!
+      // 3D Voronoi cell-edge distance -> crisp jagged crystalline armor fracture seams!
       vec2 voronoiCrack(vec3 p) {
         vec3 n = floor(p);
         vec3 f = fract(p);
@@ -2590,7 +2590,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
         float spec = pow(max(dot(N, H), 0.0), 34.0);
         float pulse = 0.88 + 0.12 * sin(uTime * 3.0 + uSeed + vLocalPos.y * 7.5);
 
-        // Subtle moving Stormlight energy texture inside intact plates:
+        // Subtle moving spirit-light energy texture inside intact plates:
         // dual-layer drifting luminous aurora currents + delicate caustic light filaments + rising body wave
         vec3 fp = vLocalPos * 7.2 + vec3(uSeed * 0.4, -uTime * 0.58, uTime * 0.22);
         float flow1 = vnoise3(fp);
@@ -2599,14 +2599,14 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
         float mistSwirl = smoothstep(0.36, 0.84, flow1 * 0.55 + flow2 * 0.45);
         float bodyWave = pow(0.5 + 0.5 * sin(vWorldY * 3.4 - uTime * 2.0 + flow1 * 1.6), 5.0);
 
-        // Deep lacquered obsidian body + crisp moonlight sheen + living Stormlight subsurface currents & rim
+        // Deep lacquered obsidian body + crisp moonlight sheen + living spirit-light subsurface currents & rim
         vec3 col = uBaseColor * (0.76 + 0.72 * diff);
         col += mix(uGlowColor, vec3(0.95, 0.98, 1.0), 0.55) * spec * 0.55;
         col += uGlowColor * (0.12 + fresnel * 1.24) * pulse;
         col += uGlowColor * (mistSwirl * 0.20 + caustic * 0.42 + bodyWave * 0.24) * (0.78 + 0.45 * fresnel);
         col += mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.6) * caustic * bodyWave * 0.28;
 
-        // ALIVE Shardplate fracture network: jagged Voronoi clefts, physical alpha fissures & surging light currents!
+        // ALIVE armor fracture network: jagged Voronoi clefts, physical alpha fissures & surging light currents!
         if (uDamage > 0.04) {
           vec3 p = vLocalPos * 12.5 + vec3(uSeed, uSeed * 1.37, -uSeed * 0.83);
           vec2 v1 = voronoiCrack(p);
@@ -2620,7 +2620,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
             discard;
           }
 
-          // Flowing electric Stormlight surge racing along fracture veins + unstable surge flicker
+          // Flowing electric spirit-light surge racing along fracture veins + unstable surge flicker
           float flowWave = 0.55 + 0.45 * sin(uTime * 11.0 - vLocalPos.y * 34.0 + v1.y * 12.0);
           float flicker = 0.84 + 0.16 * sin(uTime * 27.0 + uSeed * 4.0) + 0.18 * pow(max(0.0, sin(uTime * 6.5 + v1.y * 18.0)), 6.0);
 
@@ -2635,7 +2635,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
           vec3 warmSurge = mix(uGlowColor, vec3(1.0, 0.86, 0.48), 0.35 * flowWave);
           col += warmSurge * halo1 * (0.85 + uDamage * 1.15) * flicker;
           col += whiteHot * max(core1, sub2 * 0.85) * (1.75 + uDamage * 1.85) * (0.75 + 0.55 * flowWave) * flicker;
-          // Unstable fractured outer rim surges brightly as Stormlight leaks out
+          // Unstable fractured outer rim surges brightly as spirit-light leaks out
           col += uGlowColor * fresnel * uDamage * 0.95 * flicker;
         }
 
@@ -3099,7 +3099,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     });
   }
 
-  // Continuous leaking Stormlight mist emitter for cracked plates (boils upward off fractured armor!)
+  // Continuous leaking spirit-light mist emitter for cracked plates (boils upward off fractured armor!)
   const mistCount = 54;
   const mistPos = new Float32Array(mistCount * 3);
   const mistCol = new Float32Array(mistCount * 3);
@@ -3170,7 +3170,7 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
   }
   body.add(oniMask.mesh);
 
-  // Shura Mode: Floating luminous 6-piece left/right ō-yoroi Shardplate hovering around the smoke body
+  // Shura Mode: Floating luminous 6-piece left/right ō-yoroi armor hovering around the smoke body
   const yoroi = armored ? buildFloatingYoroi(isBoss, seed) : null;
   if (yoroi) {
     body.add(yoroi.root);
@@ -4877,7 +4877,7 @@ export class DuelScene {
     this._updateSlicedRemains(dt);
     this._updateArmorShards(dt);
 
-    // Project real 3D floating ō-yoroi plate centers to 2D screen coordinates for exact left/right Shardplate targeting
+    // Project real 3D floating ō-yoroi plate centers to 2D screen coordinates for exact left/right armor targeting
     if (!inXR) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
@@ -5572,7 +5572,7 @@ export class DuelScene {
       mat.uniforms.uOpacity.value += (targetOp - mat.uniforms.uOpacity.value) * Math.min(1, dt * 7);
     }
 
-    // Animate floating luminous ō-yoroi Shardplate (6 left/right breakable assemblies)
+    // Animate floating luminous ō-yoroi armor (6 left/right breakable assemblies)
     if (rig.yoroi && e.armor) {
       const lean = rig.pose ? rig.pose.torsoLean : 0;
       const tYaw = rig.pose ? rig.pose.torsoYaw : 0;
@@ -5618,7 +5618,7 @@ export class DuelScene {
         }
       }
 
-      // Live leaking Stormlight mist & stray crackling sparks boiling continuously off every cracked plate!
+      // Live leaking spirit-light mist & stray crackling sparks boiling continuously off every cracked plate!
       const y = rig.yoroi;
       if (y.crackWisps && y.mistGeo) {
         let anyActive = false;

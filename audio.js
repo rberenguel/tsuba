@@ -212,7 +212,7 @@ export class SoundEngine {
     }
   }
 
-  // Resonant crystalline / luminous-plate fracture & shatter SFX for Shura Shardplate mode
+  // Resonant crystalline / luminous-plate fracture & shatter SFX for Shura armored mode
   playArmorCrack(isShatter = false) {
     if (!this._ready()) return;
     const t = this.ctx.currentTime;
@@ -226,7 +226,7 @@ export class SoundEngine {
       });
     }
 
-    // Layer 2: Crystalline porcelain/glassy resonant overtones (cracking Stormlight shell)
+    // Layer 2: Crystalline porcelain/glassy resonant overtones (cracking luminous plate shell)
     const freqs = isShatter
       ? [1480, 2240, 3160, 4420, 5680]
       : [1860, 2940, 4120];

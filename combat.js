@@ -141,7 +141,7 @@ const ELITE_POOL = ['odachi', 'niten', 'iaido', 'niten', 'iaido', 'odachi'];
 // Curated 10-wave progression (pure swordsmanship: Ronin -> Niten -> Odachi -> Iaido -> Bosses -> 2v1 gauntlets)
 export const VICTORY_WAVE = 10;
 
-// 6 left/right breakable luminous ō-yoroi Shardplate zones (screen-viewer L/R: -X = L, +X = R)
+// 6 left/right breakable luminous ō-yoroi armor zones (screen-viewer L/R: -X = L, +X = R)
 export const ARMOR_ZONES = ['sodeL', 'sodeR', 'doL', 'doR', 'kusazuriL', 'kusazuriR'];
 
 export const DIFFICULTY_LEVELS = {
@@ -817,7 +817,7 @@ export class CombatEngine {
       const vetChance = Math.min(0.55, spec.vetBaseChance + (this.wave - spec.vetWave) * 0.05);
       if (Math.random() < vetChance) maxVitals = 2;
     }
-    // Shura (Armored Shardplate) mode: 6 left/right floating luminous ō-yoroi plates
+    // Shura (Luminous Armor) mode: 6 left/right floating luminous ō-yoroi plates
     let armor = null;
     if (spec.armored) {
       const plateMaxHp = (bossSpec || maxVitals >= 2) ? 3 : 2;
@@ -2135,7 +2135,7 @@ export class CombatEngine {
 
     e.deflectStreak = 0;
 
-    // Shura Mode: Floating luminous ō-yoroi Shardplate intercepts cuts unless struck through a shattered breach!
+    // Shura Mode: Floating luminous ō-yoroi armor intercepts cuts unless struck through a shattered breach!
     let breachedArmorZone = null;
     if (e.armor) {
       const impact = this._pickArmorImpact(p.slashGeom, e, isThrust);
@@ -2146,7 +2146,7 @@ export class CombatEngine {
           isRiposteHit ||
           isSwallow ||
           isOneCut ||
-          Boolean(bs.parryKnockback) || // Bokken concussive oak force vs Shardplate!
+          Boolean(bs.parryKnockback) || // Bokken concussive oak force vs armored plates!
           p.build?.blade === 'nodachi' ||
           (p.lungeBoost >= 0.55 && p.slashPower >= 1.15);
         const plateDmg = (zone === 'glance' && !isRiposteHit) ? 1 : (heavyBreaker ? 2 : 1);
@@ -2273,7 +2273,7 @@ export class CombatEngine {
       e.vx = fwdX * kb;
       e.vz = fwdZ * kb;
 
-      // On Shura Bosses, breaking a vital re-knits the breached Shardplate to cracked (2 HP) in a surge of spirit light!
+      // On Shura Bosses, breaking a vital re-knits the breached armor plate to cracked (2 HP) in a surge of spirit light!
       if (e.isBoss && e.armor && breachedArmorZone && e.armor[breachedArmorZone]) {
         const bp = e.armor[breachedArmorZone];
         bp.hp = Math.min(bp.maxHp, 2);
