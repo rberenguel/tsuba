@@ -4,7 +4,23 @@ const SAMPLE_FILES = {
     './sfx/clang-2.mp3',
     './sfx/clash-1.mp3',
     './sfx/clash-2.mp3',
-    './sfx/clash-3.mp3'
+    './sfx/clash-3.mp3',
+    './sfx/block-1.mp3'
+  ],
+  blocks: ['./sfx/block-1.mp3'],
+  armorHits: [
+    './sfx/armor-impact.mp3',
+    './sfx/armor-metal-1.mp3',
+    './sfx/armor-metal-2.mp3'
+  ],
+  glassCracks: [
+    './sfx/glass-crack-1.mp3',
+    './sfx/glass-crack-2.mp3',
+    './sfx/glass-crack-3.mp3'
+  ],
+  glassShatters: [
+    './sfx/glass-shatter-1.mp3',
+    './sfx/glass-shatter-2.mp3'
   ],
   grunts: [
     './sfx/grunt-1.mp3',
@@ -21,7 +37,16 @@ export class SoundEngine {
     this.ctx = null;
     this.muted = false;
     this.noiseBuffer = null;
-    this.samples = { clangs: [], grunts: [], die: [], wind: [] };
+    this.samples = {
+      clangs: [],
+      blocks: [],
+      armorHits: [],
+      glassCracks: [],
+      glassShatters: [],
+      grunts: [],
+      die: [],
+      wind: []
+    };
     this.samplesLoading = false;
     this.windGain = null;
     this.windStarted = false;
@@ -133,7 +158,7 @@ export class SoundEngine {
     return !this.muted && this.ctx && this.ctx.state === 'running';
   }
 
-  _playBuffer(buf, { gain = 0.7, rate = 1.0 } = {}) {
+  _playBuffer(buf, { gain = 0.7, rate = 1.0, delay = 0 } = {}) {
     if (!this._ready() || !buf) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -142,7 +167,7 @@ export class SoundEngine {
     g.gain.value = gain;
     src.connect(g);
     g.connect(this._outNode());
-    src.start();
+    src.start(delay > 0 ? this.ctx.currentTime + delay : 0);
     return true;
   }
 
@@ -161,14 +186,15 @@ export class SoundEngine {
     if (quality === true) quality = 'perfect';
     if (quality === false) quality = 'glance';
 
-    const buf = this._pick(this.samples.clangs);
+    const useBlockSample = (quality === 'glance' || quality === 'heavy') && this.samples.blocks.length && Math.random() < 0.45;
+    const buf = useBlockSample ? this._pick(this.samples.blocks) : this._pick(this.samples.clangs);
     if (buf) {
       if (quality === 'perfect') {
         this._playBuffer(buf, { gain: 0.85, rate: 1.02 + Math.random() * 0.12 });
       } else if (quality === 'heavy') {
-        this._playBuffer(buf, { gain: 0.92, rate: 0.78 + Math.random() * 0.10 });
+        this._playBuffer(buf, { gain: 0.92, rate: 0.82 + Math.random() * 0.10 });
       } else {
-        this._playBuffer(buf, { gain: 0.48, rate: 1.16 + Math.random() * 0.14 });
+        this._playBuffer(buf, { gain: 0.54, rate: 1.10 + Math.random() * 0.14 });
       }
       return;
     }
@@ -212,71 +238,54 @@ export class SoundEngine {
     }
   }
 
-  // Resonant crystalline / luminous-plate fracture & shatter SFX for Shura armored mode
+  // Layered real-Foley armor impact + crystalline crack / massive shatter SFX for luminous ō-yoroi plates
   playArmorCrack(isShatter = false) {
     if (!this._ready()) return;
     const t = this.ctx.currentTime;
 
-    // Layer 1: Crisp steel-on-plate impact transient from real clash sample pitched bright
-    const clashBuf = this._pick(this.samples.clashes) || this._pick(this.samples.clangs);
-    if (clashBuf) {
-      this._playBuffer(clashBuf, {
-        gain: isShatter ? 0.52 : 0.42,
-        rate: isShatter ? (1.38 + Math.random() * 0.14) : (1.55 + Math.random() * 0.18)
-      });
-    }
+    const armorBuf = isShatter
+      ? (this.samples.armorHits[0] || this._pick(this.samples.armorHits) || this._pick(this.samples.clangs))
+      : (Math.random() < 0.5 && this.samples.armorHits[0]
+          ? this.samples.armorHits[0]
+          : (this._pick(this.samples.armorHits) || this._pick(this.samples.clangs)));
 
-    // Layer 2: Crystalline porcelain/glassy resonant overtones (cracking luminous plate shell)
-    const freqs = isShatter
-      ? [1480, 2240, 3160, 4420, 5680]
-      : [1860, 2940, 4120];
-    freqs.forEach((f, idx) => {
-      const osc = this.ctx.createOscillator();
-      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
-      const jitter = (Math.random() - 0.5) * 90;
-      const delay = isShatter ? idx * 0.016 : idx * 0.006;
-      osc.frequency.setValueAtTime(f + jitter, t + delay);
-      osc.frequency.exponentialRampToValueAtTime((f + jitter) * (isShatter ? 0.82 : 0.94), t + delay + (isShatter ? 0.34 : 0.18));
-      const g = this.ctx.createGain();
-      const peak = (isShatter ? 0.11 : 0.085) / (1 + idx * 0.35);
-      g.gain.setValueAtTime(0.0008, t + delay);
-      g.gain.linearRampToValueAtTime(peak, t + delay + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + delay + (isShatter ? 0.38 : 0.20));
-      osc.connect(g);
-      g.connect(this._outNode());
-      osc.start(t + delay);
-      osc.stop(t + delay + (isShatter ? 0.40 : 0.22));
-    });
-
-    // Layer 3: On full shatter, cascading glass-shard scatter + deep spirit-burst sub thump
     if (isShatter) {
+      // 1. Heavy steel-on-armor breaking blow
+      if (armorBuf) {
+        this._playBuffer(armorBuf, { gain: 0.86, rate: 0.86 + Math.random() * 0.08 });
+      }
+      // 2. Massive crystal/glass shatter explosion right behind the impact transient
+      const shatterBuf = this._pick(this.samples.glassShatters) || this._pick(this.samples.glassCracks);
+      if (shatterBuf) {
+        this._playBuffer(shatterBuf, { gain: 0.92, rate: 0.94 + Math.random() * 0.12, delay: 0.014 });
+      }
+      // 3. Subtle secondary crisp shard-crack accent
+      const crackAccent = this._pick(this.samples.glassCracks);
+      if (crackAccent) {
+        this._playBuffer(crackAccent, { gain: 0.34, rate: 1.10 + Math.random() * 0.16, delay: 0.045 });
+      }
+      // 4. Low tactile sub-thump to give the plate dismissal visceral weight
       const sub = this.ctx.createOscillator();
       sub.type = 'sine';
-      sub.frequency.setValueAtTime(125, t);
-      sub.frequency.exponentialRampToValueAtTime(38, t + 0.24);
+      sub.frequency.setValueAtTime(108, t);
+      sub.frequency.exponentialRampToValueAtTime(36, t + 0.22);
       const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.24, t);
-      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      sg.gain.setValueAtTime(0.22, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       sub.connect(sg);
       sg.connect(this._outNode());
       sub.start(t);
-      sub.stop(t + 0.28);
+      sub.stop(t + 0.26);
+      return;
+    }
 
-      // Airy high-pass crystalline burst hiss
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(3400, t);
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.001, t);
-      ng.gain.linearRampToValueAtTime(0.14, t + 0.015);
-      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-      src.connect(hp);
-      hp.connect(ng);
-      ng.connect(this._outNode());
-      src.start(t);
-      src.stop(t + 0.34);
+    // Plate Crack: heavy steel-on-armor strike + crisp fracturing glass crack right behind it
+    if (armorBuf) {
+      this._playBuffer(armorBuf, { gain: 0.78, rate: 0.96 + Math.random() * 0.12 });
+    }
+    const crackBuf = this._pick(this.samples.glassCracks);
+    if (crackBuf) {
+      this._playBuffer(crackBuf, { gain: 0.56, rate: 1.04 + Math.random() * 0.16, delay: 0.018 });
     }
   }
 
