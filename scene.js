@@ -3214,7 +3214,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     }, [side * 0.29, -0.20, 0.08]);
   }
 
-  // 3 & 4. Mid-Left / Mid-Right: Anatomically Contoured Okegawa-Dō Breastplate Halves + Overlapping Waist Lames
+  // 3 & 4. Mid-Left / Mid-Right: Full 360° Contoured Okegawa-Dō Cuirass Halves (Front Chest + Back Plate + Waist Lames)
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'doL' : 'doR';
     makeZone(id, 0, 1.18, 0, [side * 0.15, 0.0, 0.17], side < 0 ? 3.1 : 4.7, (g, mat) => {
@@ -3229,18 +3229,29 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
       );
       g.add(collar);
 
-      // Anatomically contoured pectoral Dō cuirass half (subtle chest swell + crisp waist taper)
+      // Sculpted upper-back shoulder-blade rim (Oshitsuke-no-ita) so 3rd-person replays show a full samurai back!
+      const backRim = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.222, rBot: 0.244, yTop: 0.215, yBot: 0.148,
+          thetaStart: side * 1.88, thetaEnd: side * (Math.PI - 0.05),
+          zScale: 0.78, thickness: 0.015, bulge: 0.010, taperEnds: 0.22, segsU: 10, segsV: 3
+        }),
+        mat
+      );
+      g.add(backRim);
+
+      // Anatomically contoured Dō cuirass half wrapping cleanly from sternum around ribs to rear spine seam
       const cuirass = new THREE.Mesh(
         createCurvedArmorShell({
           rTop: 0.246, rBot: 0.222, yTop: 0.160, yBot: -0.035,
-          thetaStart: side * 0.045, thetaEnd: side * 1.56,
-          zScale: 0.77, thickness: 0.016, bulge: 0.022, fluteCount: 3, fluteAmp: 0.004, segsU: 14, segsV: 6
+          thetaStart: side * 0.045, thetaEnd: side * (Math.PI - 0.045),
+          zScale: 0.77, thickness: 0.016, bulge: 0.022, fluteCount: 5, fluteAmp: 0.004, segsU: 20, segsV: 6
         }),
         mat
       );
       g.add(cuirass);
 
-      // 3 overlapping curved horizontal Kozane lower-torso ribs cinching smoothly to the waist
+      // 3 overlapping curved horizontal Kozane lower-torso ribs cinching all the way around front & back waist
       for (let r = 0; r < 3; r++) {
         const rib = new THREE.Mesh(
           createCurvedArmorShell({
@@ -3249,11 +3260,11 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
             yTop: -0.028 - r * 0.054,
             yBot: -0.088 - r * 0.054,
             thetaStart: side * 0.05,
-            thetaEnd: side * 1.58,
+            thetaEnd: side * (Math.PI - 0.05),
             zScale: 0.77,
             thickness: 0.013,
             flareBot: 0.010,
-            segsU: 14,
+            segsU: 20,
             segsV: 3
           }),
           mat
@@ -3263,15 +3274,16 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     });
   }
 
-  // 5 & 6. Lower-Left / Lower-Right: Gracefully Flared Curved Kusazuri Waist Tassets (Front-Thigh + Outer-Hip Skirts)
+  // 5 & 6. Lower-Left / Lower-Right: Full 360° Flared Curved Kusazuri Tassets (Front-Thigh + Outer-Hip + Rear Skirts)
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'kusazuriL' : 'kusazuriR';
     // Anchor sits at upper-hip tasset (y=0.88) so low skirt cuts stay cleanly above mobile footwork pad
     makeZone(id, 0, 0.85, 0, [side * 0.20, 0.03, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
-      // Two distinct curved tasset aprons per side (front-thigh + outer-hip) with 4 overlapping flaring lames each
+      // Three distinct curved tasset aprons per side (front-thigh + outer-hip + rear) = full 6-apron samurai skirt!
       const aprons = [
         { th0: side * 0.07, th1: side * 0.68 },
-        { th0: side * 0.78, th1: side * 1.46 }
+        { th0: side * 0.78, th1: side * 1.46 },
+        { th0: side * 1.56, th1: side * (Math.PI - 0.07) }
       ];
       for (const ap of aprons) {
         for (let tier = 0; tier < 4; tier++) {
