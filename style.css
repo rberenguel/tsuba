@@ -967,7 +967,7 @@ html, body {
   margin-top: 8px;
   padding: 3px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
@@ -1018,6 +1018,13 @@ html, body {
   background: rgba(188, 38, 34, 0.22);
   border-color: rgba(232, 82, 74, 0.58);
   color: #ffc5bf;
+}
+
+.diff-opt[data-diff="shura"].active {
+  background: rgba(42, 168, 206, 0.22);
+  border-color: rgba(116, 232, 255, 0.62);
+  color: #c8f7ff;
+  box-shadow: 0 0 14px rgba(116, 232, 255, 0.22);
 }
 
 .seals-menu-btn {

@@ -1419,6 +1419,16 @@ class SparkSystem {
         r = 1.0;
         g = 0.74 + hot * 0.26;
         b = 0.30 + hot * 0.66;
+      } else if (type === 'armor_cyan') {
+        const hot = Math.random();
+        r = 0.56 + hot * 0.44;
+        g = 0.90 + hot * 0.10;
+        b = 1.0;
+      } else if (type === 'armor_gold') {
+        const hot = Math.random();
+        r = 1.0;
+        g = 0.80 + hot * 0.20;
+        b = 0.36 + hot * 0.54;
       } else if (type === 'block') {
         r = 1.0; g = 0.64; b = 0.24;
       }
@@ -2398,7 +2408,237 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
   return { mesh, mat, tex };
 }
 
-export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false, seed = 1) {
+// --- FLOATING LUMINOUS Ō-YOROI SHARDPLATE (Shura Mode: 6 Left/Right Breakable Zones) ---
+function createYoroiPlateMaterial(isBoss = false, seed = 1) {
+  const baseCol = isBoss ? new THREE.Color(0x280d12) : new THREE.Color(0x0c1324);
+  const glowCol = isBoss ? new THREE.Color(0xffc95e) : new THREE.Color(0x74e8ff);
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uSeed: { value: (seed % 997) * 0.31 },
+      uBaseColor: { value: baseCol },
+      uGlowColor: { value: glowCol },
+      uDamage: { value: 0 },     // 0 = intact, 0.5 = hairline crack, 1.0 = critical glowing fracture
+      uHitFlash: { value: 0 }    // brief white-hot impact flash
+    },
+    vertexShader: `
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform vec3 uBaseColor;
+      uniform vec3 uGlowColor;
+      uniform float uDamage;
+      uniform float uHitFlash;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+
+      float hash3(vec3 p) {
+        return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+      }
+      float vnoise3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        vec3 u = f * f * (3.0 - 2.0 * f);
+        float n000 = hash3(i + vec3(0,0,0));
+        float n100 = hash3(i + vec3(1,0,0));
+        float n010 = hash3(i + vec3(0,1,0));
+        float n110 = hash3(i + vec3(1,1,0));
+        float n001 = hash3(i + vec3(0,0,1));
+        float n101 = hash3(i + vec3(1,0,1));
+        float n011 = hash3(i + vec3(0,1,1));
+        float n111 = hash3(i + vec3(1,1,1));
+        return mix(
+          mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+          mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+          u.z
+        );
+      }
+
+      void main() {
+        vec3 N = normalize(vNormalW);
+        vec3 V = normalize(vViewDir);
+        float ndv = abs(dot(N, V));
+        float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.9);
+
+        // Authentic horizontal samurai lamellar (kozane / odoshi) luminous ribbing
+        float band = abs(fract(vLocalPos.y * 20.0) - 0.5);
+        float ribLine = 1.0 - smoothstep(0.0, 0.09, band);
+        float pulse = 0.86 + 0.14 * sin(uTime * 3.2 + uSeed + vLocalPos.y * 8.0);
+
+        // Luminous lacquer body + strong Stormlight rim & subtle inner luminescence
+        vec3 col = uBaseColor * (0.85 + 0.45 * ndv);
+        col += uGlowColor * (0.20 + fresnel * 1.18 + ribLine * 0.24) * pulse;
+
+        // Procedural glowing Shardplate fracture web when damaged (leaking spirit light!)
+        if (uDamage > 0.04) {
+          vec3 p = vLocalPos * 15.0 + vec3(uSeed, uSeed * 1.3, -uSeed * 0.7);
+          float c1 = abs(vnoise3(p) - 0.5);
+          float c2 = abs(vnoise3(p * 2.15 + 4.3) - 0.5);
+          float w1 = mix(0.025, 0.088, uDamage);
+          float w2 = mix(0.018, 0.068, uDamage);
+          float crackA = 1.0 - smoothstep(0.0, w1, c1);
+          float crackB = (1.0 - smoothstep(0.0, w2, c2)) * smoothstep(0.35, 0.9, uDamage);
+          float crack = max(crackA, crackB * 0.85);
+          float crackPulse = 0.82 + 0.28 * sin(uTime * 9.5 + uSeed);
+          vec3 coreWhite = mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.72);
+          col += coreWhite * crack * (1.25 + uDamage * 1.55) * crackPulse;
+          // Damaged plate hums brighter along its entire rim as Stormlight bleeds out
+          col += uGlowColor * fresnel * uDamage * 0.65 * crackPulse;
+        }
+
+        // Sharp incandescent impact flash
+        if (uHitFlash > 0.01) {
+          col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.85);
+        }
+
+        float alpha = clamp(0.76 + fresnel * 0.22 + uDamage * 0.10 + uHitFlash * 0.20, 0.0, 0.96);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+}
+
+function buildFloatingYoroi(isBoss = false, seed = 1) {
+  const root = new THREE.Group();
+  const sc = isBoss ? 1.11 : 1.0;
+  root.scale.setScalar(sc);
+
+  const plates = {};
+  const makeZone = (id, bx, by, bz, phase, buildFn) => {
+    const mat = createYoroiPlateMaterial(isBoss, seed + phase * 17);
+    const group = new THREE.Group();
+    group.position.set(bx, by, bz);
+    buildFn(group, mat);
+    // World-space center anchor for exact 2D screen hit projection
+    const anchor = new THREE.Object3D();
+    anchor.position.set(0, 0, 0.06);
+    group.add(anchor);
+    root.add(group);
+    plates[id] = {
+      id,
+      group,
+      anchor,
+      mat,
+      baseX: bx,
+      baseY: by,
+      baseZ: bz,
+      phase,
+      hitFlash: 0,
+      curDamage: 0,
+      lastHp: -1
+    };
+  };
+
+  // 1 & 2. Upper-Left / Upper-Right: Horned Kabuto Half + Sweeping Kuwagata Crescent + Boxy Sode Pauldron
+  for (const side of [-1, 1]) {
+    const id = side < 0 ? 'sodeL' : 'sodeR';
+    makeZone(id, side * 0.24, 1.47, 0.03, side < 0 ? 0.3 : 1.9, (g, mat) => {
+      // Boxy 3-tier samurai Sode shoulder guard hovering off outer shoulder
+      for (let tier = 0; tier < 3; tier++) {
+        const w = 0.20 - tier * 0.012;
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.072, 0.22 - tier * 0.014), mat);
+        slab.position.set(side * (0.09 + tier * 0.014), -0.02 - tier * 0.068, 0.01);
+        slab.rotation.z = -side * (0.28 + tier * 0.06);
+        slab.rotation.y = side * 0.14;
+        g.add(slab);
+      }
+
+      // Curved Kabuto half-bowl crowning upper-inner side
+      const helmGeo = new THREE.SphereGeometry(
+        0.165, 12, 8,
+        side < 0 ? Math.PI * 0.52 : -Math.PI * 0.48,
+        Math.PI * 0.96,
+        0.04,
+        Math.PI * 0.56
+      );
+      const helm = new THREE.Mesh(helmGeo, mat);
+      helm.position.set(-side * 0.22, 0.16, 0.0);
+      g.add(helm);
+
+      // Flared Shikoro helmet neck-guard wing
+      const shikoro = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.17), mat);
+      shikoro.position.set(-side * 0.09, 0.10, -0.01);
+      shikoro.rotation.z = -side * 0.46;
+      g.add(shikoro);
+
+      // Sweeping samurai Kuwagata crescent horn rising from brow (iconic silhouette!)
+      const hornShape = new THREE.Shape();
+      hornShape.moveTo(0, 0);
+      hornShape.quadraticCurveTo(0.08 * side, 0.09, 0.145 * side, 0.24);
+      hornShape.quadraticCurveTo(0.09 * side, 0.19, 0.042 * side, 0.04);
+      hornShape.closePath();
+      const hornGeo = new THREE.ExtrudeGeometry(hornShape, { depth: 0.014, bevelEnabled: false });
+      const horn = new THREE.Mesh(hornGeo, mat);
+      horn.position.set(-side * 0.20, 0.23, 0.125);
+      horn.rotation.x = -0.22;
+      g.add(horn);
+    });
+  }
+
+  // 3 & 4. Mid-Left / Mid-Right: Layered Dō Chest Cuirass Halves
+  for (const side of [-1, 1]) {
+    const id = side < 0 ? 'doL' : 'doR';
+    makeZone(id, side * 0.155, 1.18, 0.06, side < 0 ? 3.1 : 4.7, (g, mat) => {
+      // Curved front-side chest plate half with crisp vertical sternum gap
+      const startAng = side < 0 ? -Math.PI * 0.48 : 0.05;
+      const cuirass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.225, 0.205, 0.34, 10, 1, true, startAng, Math.PI * 0.43),
+        mat
+      );
+      cuirass.position.set(-side * 0.13, 0.0, -0.03);
+      g.add(cuirass);
+
+      // 3 crisp tiered horizontal kozane lamellar plates across front chest for unmistakable samurai armor look
+      for (let r = 0; r < 3; r++) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.195 - r * 0.008, 0.082, 0.036), mat);
+        rib.position.set(side * 0.005, 0.105 - r * 0.098, 0.152 - r * 0.008);
+        rib.rotation.y = side * 0.28;
+        g.add(rib);
+      }
+    });
+  }
+
+  // 5 & 6. Lower-Left / Lower-Right: Flared Kusazuri Waist Tassets
+  for (const side of [-1, 1]) {
+    const id = side < 0 ? 'kusazuriL' : 'kusazuriR';
+    makeZone(id, side * 0.18, 0.82, 0.05, side < 0 ? 1.1 : 5.4, (g, mat) => {
+      // Front-angled flared tasset panel (3 lamellar tiers)
+      for (let r = 0; r < 3; r++) {
+        const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(0.20 + r * 0.015, 0.078, 0.032), mat);
+        frontPanel.position.set(0.0, 0.09 - r * 0.086, 0.125 + r * 0.024);
+        frontPanel.rotation.x = -0.22;
+        frontPanel.rotation.y = side * 0.26;
+        g.add(frontPanel);
+      }
+      // Flank hip tasset wing flaring outward
+      for (let r = 0; r < 2; r++) {
+        const sideWing = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.085, 0.21 + r * 0.02), mat);
+        sideWing.position.set(side * (0.115 + r * 0.022), 0.05 - r * 0.092, -0.01);
+        sideWing.rotation.z = side * 0.24;
+        g.add(sideWing);
+      }
+    });
+  }
+
+  return { root, plates, isBoss };
+}
+
+export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false, seed = 1, armored = false) {
   const vis = getArchetypeVisual(archetype);
   const accentColor = isBoss ? 0xf2c05a : (vis.accentColor || style.accentColor || 0xd4a44a);
   const wrapColor = vis.wrapColor || style.armorColor || 0x1b2232;
@@ -2436,6 +2676,12 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
     oniMask.mesh.position.set(0, 1.68, 0.18);
   }
   body.add(oniMask.mesh);
+
+  // Shura Mode: Floating luminous 6-piece left/right ō-yoroi Shardplate hovering around the smoke body
+  const yoroi = armored ? buildFloatingYoroi(isBoss, seed) : null;
+  if (yoroi) {
+    body.add(yoroi.root);
+  }
 
   // Primary floating weapon stands cleanly IN FRONT of the smoke swirl
   const swordPivot = new THREE.Group();
@@ -2504,6 +2750,8 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
     body,
     smoke,
     oniMask,
+    yoroi,
+    armored: Boolean(armored),
     archetype,
     isBoss,
     swordPivot,
@@ -2534,6 +2782,7 @@ export class DuelScene {
     this.renderer.xr.setReferenceSpaceType('local-floor');
 
     this.slicedRemains = [];
+    this.armorShards = [];
     this._frameCount = 0;
     this._tmpPBase = new THREE.Vector3();
     this._tmpPTip = new THREE.Vector3();
@@ -3202,10 +3451,19 @@ export class DuelScene {
       if (!en || en.state === 'defeated') continue;
       const key = en.id ?? 0;
       aliveIds.add(key);
-      if (!this.enemyRigMap.has(key)) {
+      if (!this.enemyRigMap.has(key) || Boolean(this.enemyRigMap.get(key)?.rig?.armored) !== Boolean(en.armor)) {
+        const old = this.enemyRigMap.get(key);
+        if (old) {
+          this.scene.remove(old.rig.root);
+          disposeObject3D(old.rig.root);
+          if (old.ribbon?.mesh) {
+            this.scene.remove(old.ribbon.mesh);
+            disposeObject3D(old.ribbon.mesh);
+          }
+        }
         const archHash = (en.archetype || 'ronin').split('').reduce((acc, ch) => ((acc * 31) + ch.charCodeAt(0)) | 0, 17);
         const maskSeed = (((key + 1) * 2654435761) ^ archHash ^ ((state.wave || 1) * 97)) >>> 0;
-        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss), this.isXRPresenting(), maskSeed);
+        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss), this.isXRPresenting(), maskSeed, Boolean(en.armor));
         rig.root.position.set(en.x, 0, en.z);
         this.scene.add(rig.root);
         const ribbon = new SlashRibbon(this.scene, 0xff9b7a, 14);
@@ -3257,12 +3515,17 @@ export class DuelScene {
     this.projectileMeshes = new Map();
     this.scene.add(this.projectileGroup);
 
-    // Clear any lingering dispersed smoke on reset
+    // Clear any lingering dispersed smoke & floating armor shards on reset
     for (const s of this.slicedRemains) {
       this.scene.remove(s.root);
       disposeObject3D(s.root);
     }
     this.slicedRemains = [];
+    for (const sh of this.armorShards) {
+      this.scene.remove(sh.group);
+      disposeObject3D(sh.group);
+    }
+    this.armorShards = [];
 
     this.playerRibbon.clear();
     this.clearBlood();
@@ -4119,6 +4382,32 @@ export class DuelScene {
     this._syncLineVisuals(state);
     this._syncProjectiles(state);
     this._updateSlicedRemains(dt);
+    this._updateArmorShards(dt);
+
+    // Project real 3D floating ō-yoroi plate centers to 2D screen coordinates for exact left/right Shardplate targeting
+    if (!inXR) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      for (const en of activeEnemies) {
+        if (!en || en.state === 'defeated' || !en.armor) continue;
+        const entry = this.enemyRigMap.get(en.id ?? 0);
+        const yoroi = entry?.rig?.yoroi;
+        if (!yoroi) continue;
+        entry.rig.root.updateMatrixWorld(true);
+        if (!en._armorScreen) en._armorScreen = {};
+        for (const id of Object.keys(yoroi.plates)) {
+          const pl = yoroi.plates[id];
+          pl.anchor.getWorldPosition(this._tmpProj);
+          this._tmpProj.project(this.camera);
+          const valid = this._tmpProj.z > -1 && this._tmpProj.z < 1;
+          en._armorScreen[id] = {
+            x: (this._tmpProj.x * 0.5 + 0.5) * vw,
+            y: (-this._tmpProj.y * 0.5 + 0.5) * vh,
+            valid
+          };
+        }
+      }
+    }
 
     // Update 3D Sparks, Volumetric Blood Splatter & Ethereal Player Ghost Hands
     if (!this._tmpBufSize) this._tmpBufSize = new THREE.Vector2();
@@ -4787,9 +5076,174 @@ export class DuelScene {
       mat.uniforms.uOpacity.value += (targetOp - mat.uniforms.uOpacity.value) * Math.min(1, dt * 7);
     }
 
+    // Animate floating luminous ō-yoroi Shardplate (6 left/right breakable assemblies)
+    if (rig.yoroi && e.armor) {
+      const lean = rig.pose ? rig.pose.torsoLean : 0;
+      const tYaw = rig.pose ? rig.pose.torsoYaw : 0;
+      rig.yoroi.root.rotation.y = tYaw * 0.52;
+      rig.yoroi.root.position.z = lean * 0.55;
+
+      for (const id of Object.keys(rig.yoroi.plates)) {
+        const pl = rig.yoroi.plates[id];
+        const st = e.armor[id];
+        const hp = st ? st.hp : 0;
+        const maxHp = st ? (st.maxHp || 2) : 2;
+        const intact = hp > 0;
+        pl.group.visible = intact;
+        if (!intact) {
+          pl.lastHp = 0;
+          continue;
+        }
+        // Trigger brief glow pulse if plate just took damage or reformed
+        if (pl.lastHp !== -1 && hp !== pl.lastHp) {
+          pl.hitFlash = hp < pl.lastHp ? 1.0 : 0.7;
+        }
+        pl.lastHp = hp;
+
+        const targetDmg = maxHp > 1 ? Math.max(0, Math.min(1, (maxHp - hp) / (maxHp - 1))) : 0;
+        pl.curDamage += (targetDmg - pl.curDamage) * Math.min(1, dt * 12);
+        pl.hitFlash = Math.max(0, pl.hitFlash - dt * 4.2);
+
+        // Ethereal independent levitation bob + subtle fracture tremor when critically cracked
+        const bob = Math.sin(this.time * 2.8 + phaseOff + pl.phase) * 0.018;
+        const driftX = Math.cos(this.time * 1.9 + phaseOff + pl.phase) * 0.008;
+        const quake = pl.curDamage > 0.4 ? Math.sin(this.time * 28 + pl.phase * 5) * 0.005 * pl.curDamage : 0;
+        pl.group.position.set(pl.baseX + driftX + quake, pl.baseY + bob, pl.baseZ);
+
+        pl.mat.uniforms.uTime.value = this.time + phaseOff;
+        pl.mat.uniforms.uDamage.value = pl.curDamage;
+        pl.mat.uniforms.uHitFlash.value = pl.hitFlash;
+      }
+    }
+
     rig.katana.glint.material.opacity = glintOpacity;
     if (rig.offhandWeapon) {
       rig.offhandWeapon.glint.material.opacity = 0;
+    }
+  }
+
+  spawnArmorHit(enemyId, zoneId, kind = 'crack', isBoss = false, fallbackOrigin = null) {
+    const entry = this.enemyRigMap.get(enemyId ?? 0);
+    const pl = entry?.rig?.yoroi?.plates?.[zoneId];
+    let origin;
+    if (pl) {
+      entry.rig.root.updateMatrixWorld(true);
+      origin = new THREE.Vector3();
+      pl.anchor.getWorldPosition(origin);
+      pl.hitFlash = 1.0;
+    } else if (fallbackOrigin) {
+      origin = fallbackOrigin.clone ? fallbackOrigin.clone() : new THREE.Vector3(fallbackOrigin.x || 0, fallbackOrigin.y || 1.25, fallbackOrigin.z || 0);
+    } else if (entry?.rig?.root) {
+      origin = entry.rig.root.position.clone().add(new THREE.Vector3(0, 1.25, 0));
+    } else {
+      return;
+    }
+
+    const isShatter = kind === 'shatter';
+    const sparkType = isBoss ? 'armor_gold' : 'armor_cyan';
+    this.sparks.burst(origin, isShatter ? 46 : 22, sparkType);
+
+    // Spawn tumbling luminous obsidian & spirit-light shards exploding outward from the struck plate!
+    const count = isShatter ? 26 : 9;
+    const group = new THREE.Group();
+    const glowHex = isBoss ? 0xffd268 : 0x7ceeff;
+    const bodyHex = isBoss ? 0x3b1218 : 0x101c34;
+    const matBody = new THREE.MeshBasicMaterial({
+      color: bodyHex,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide
+    });
+    const matGlow = new THREE.MeshBasicMaterial({
+      color: glowHex,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+
+    const shards = [];
+    for (let i = 0; i < count; i++) {
+      const sz = isShatter ? (0.032 + Math.random() * 0.062) : (0.018 + Math.random() * 0.030);
+      const geo = new THREE.BufferGeometry();
+      // Jagged angular plate fragment (irregular triangle/quad shard)
+      const verts = new Float32Array([
+        -sz * 0.65, -sz * 0.45, 0,
+        sz * (0.55 + Math.random() * 0.4), -sz * 0.2, 0,
+        sz * (Math.random() - 0.5) * 0.6, sz * (0.65 + Math.random() * 0.4), 0
+      ]);
+      geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      const useGlow = (i % 2 === 0) || !isShatter;
+      const mesh = new THREE.Mesh(geo, useGlow ? matGlow : matBody);
+      mesh.position.set(
+        origin.x + (Math.random() - 0.5) * 0.14,
+        origin.y + (Math.random() - 0.5) * 0.14,
+        origin.z + (Math.random() - 0.5) * 0.12
+      );
+      mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+      group.add(mesh);
+
+      const ang = Math.random() * Math.PI * 2;
+      const elev = (Math.random() - 0.25) * 1.3;
+      const spd = (isShatter ? 2.1 : 1.5) + Math.random() * (isShatter ? 3.8 : 2.2);
+      shards.push({
+        mesh,
+        vx: Math.cos(ang) * Math.cos(elev) * spd,
+        vy: Math.sin(elev) * spd + (isShatter ? 1.6 : 1.0),
+        vz: Math.sin(ang) * Math.cos(elev) * spd,
+        rx: (Math.random() - 0.5) * 16,
+        ry: (Math.random() - 0.5) * 16,
+        rz: (Math.random() - 0.5) * 16
+      });
+    }
+
+    this.scene.add(group);
+    this.armorShards.push({
+      group,
+      matBody,
+      matGlow,
+      shards,
+      age: 0,
+      maxAge: isShatter ? 0.92 : 0.52
+    });
+  }
+
+  _updateArmorShards(dt) {
+    if (!this.armorShards || this.armorShards.length === 0) return;
+    for (let i = this.armorShards.length - 1; i >= 0; i--) {
+      const b = this.armorShards[i];
+      b.age += dt;
+      if (b.age >= b.maxAge) {
+        this.scene.remove(b.group);
+        disposeObject3D(b.group);
+        this.armorShards.splice(i, 1);
+        continue;
+      }
+      const t = b.age / b.maxAge;
+      const fade = Math.pow(1 - t, 1.35);
+      b.matBody.opacity = fade * 0.90;
+      b.matGlow.opacity = fade * 0.96;
+
+      for (const s of b.shards) {
+        s.vy -= 7.8 * dt;
+        s.vx *= Math.pow(0.42, dt);
+        s.vz *= Math.pow(0.42, dt);
+        s.mesh.position.x += s.vx * dt;
+        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.z += s.vz * dt;
+        if (s.mesh.position.y < 0.03) {
+          s.mesh.position.y = 0.03;
+          s.vy = Math.abs(s.vy) * 0.34;
+          s.vx *= 0.65;
+          s.vz *= 0.65;
+        }
+        s.mesh.rotation.x += s.rx * dt;
+        s.mesh.rotation.y += s.ry * dt;
+        s.mesh.rotation.z += s.rz * dt;
+        const sc = 1 - t * 0.45;
+        s.mesh.scale.setScalar(sc);
+      }
     }
   }
 
@@ -5167,6 +5621,7 @@ export class DuelScene {
     }
     this._syncLineVisuals(state);
     this._updateSlicedRemains(simDt);
+    this._updateArmorShards(simDt);
 
     // Update 3D sparks, arterial blood spray & enemy ribbons in slow-mo-synced time
     if (!this._tmpBufSize) this._tmpBufSize = new THREE.Vector2();

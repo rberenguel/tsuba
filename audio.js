@@ -212,6 +212,74 @@ export class SoundEngine {
     }
   }
 
+  // Resonant crystalline / luminous-plate fracture & shatter SFX for Shura Shardplate mode
+  playArmorCrack(isShatter = false) {
+    if (!this._ready()) return;
+    const t = this.ctx.currentTime;
+
+    // Layer 1: Crisp steel-on-plate impact transient from real clash sample pitched bright
+    const clashBuf = this._pick(this.samples.clashes) || this._pick(this.samples.clangs);
+    if (clashBuf) {
+      this._playBuffer(clashBuf, {
+        gain: isShatter ? 0.52 : 0.42,
+        rate: isShatter ? (1.38 + Math.random() * 0.14) : (1.55 + Math.random() * 0.18)
+      });
+    }
+
+    // Layer 2: Crystalline porcelain/glassy resonant overtones (cracking Stormlight shell)
+    const freqs = isShatter
+      ? [1480, 2240, 3160, 4420, 5680]
+      : [1860, 2940, 4120];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      const jitter = (Math.random() - 0.5) * 90;
+      const delay = isShatter ? idx * 0.016 : idx * 0.006;
+      osc.frequency.setValueAtTime(f + jitter, t + delay);
+      osc.frequency.exponentialRampToValueAtTime((f + jitter) * (isShatter ? 0.82 : 0.94), t + delay + (isShatter ? 0.34 : 0.18));
+      const g = this.ctx.createGain();
+      const peak = (isShatter ? 0.11 : 0.085) / (1 + idx * 0.35);
+      g.gain.setValueAtTime(0.0008, t + delay);
+      g.gain.linearRampToValueAtTime(peak, t + delay + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + delay + (isShatter ? 0.38 : 0.20));
+      osc.connect(g);
+      g.connect(this._outNode());
+      osc.start(t + delay);
+      osc.stop(t + delay + (isShatter ? 0.40 : 0.22));
+    });
+
+    // Layer 3: On full shatter, cascading glass-shard scatter + deep spirit-burst sub thump
+    if (isShatter) {
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(125, t);
+      sub.frequency.exponentialRampToValueAtTime(38, t + 0.24);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.24, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      sub.connect(sg);
+      sg.connect(this._outNode());
+      sub.start(t);
+      sub.stop(t + 0.28);
+
+      // Airy high-pass crystalline burst hiss
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(3400, t);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      src.connect(hp);
+      hp.connect(ng);
+      ng.connect(this._outNode());
+      src.start(t);
+      src.stop(t + 0.34);
+    }
+  }
+
   playStep(intensity = 0.6) {
     if (!this._ready()) return;
     const t = this.ctx.currentTime;

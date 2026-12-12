@@ -63,27 +63,37 @@ export class ReplayRecorder {
     }
 
     const alive = (combat.enemies || []).filter((e) => e && e.state !== 'defeated');
-    const es = alive.map((e) => ({
-      id: e.id,
-      arch: e.archetype || 'ronin',
-      boss: Boolean(e.isBoss),
-      x: e.x,
-      z: e.z,
-      vx: e.vx || 0,
-      vz: e.vz || 0,
-      st: e.state || 'idle',
-      stT: e.stateT || 0,
-      stDur: e.stateDur || 0.5,
-      stance: e.stance || 'chudan',
-      atkAngle: e.currentAttack ? (e.currentAttack.angle ?? 0.5) : null,
-      atkThrust: e.currentAttack ? Boolean(e.currentAttack.isThrust) : false,
-      atkOff: e.currentAttack ? Boolean(e.currentAttack.offhand) : false,
-      atkWeight: e.currentAttack ? (e.currentAttack.weight || 1) : 1,
-      defAngle: e.deflectAngle || 0,
-      vitals: e.vitals || 1,
-      maxVitals: e.maxVitals || 1,
-      parryDir: e.parryDir || 1
-    }));
+    const es = alive.map((e) => {
+      let armorSnap = null;
+      if (e.armor) {
+        armorSnap = {};
+        for (const k of Object.keys(e.armor)) {
+          armorSnap[k] = { hp: e.armor[k].hp, maxHp: e.armor[k].maxHp };
+        }
+      }
+      return {
+        id: e.id,
+        arch: e.archetype || 'ronin',
+        boss: Boolean(e.isBoss),
+        x: e.x,
+        z: e.z,
+        vx: e.vx || 0,
+        vz: e.vz || 0,
+        st: e.state || 'idle',
+        stT: e.stateT || 0,
+        stDur: e.stateDur || 0.5,
+        stance: e.stance || 'chudan',
+        atkAngle: e.currentAttack ? (e.currentAttack.angle ?? 0.5) : null,
+        atkThrust: e.currentAttack ? Boolean(e.currentAttack.isThrust) : false,
+        atkOff: e.currentAttack ? Boolean(e.currentAttack.offhand) : false,
+        atkWeight: e.currentAttack ? (e.currentAttack.weight || 1) : 1,
+        defAngle: e.deflectAngle || 0,
+        vitals: e.vitals || 1,
+        maxVitals: e.maxVitals || 1,
+        parryDir: e.parryDir || 1,
+        armor: armorSnap
+      };
+    });
 
     this.frames.push({
       t,
@@ -231,6 +241,13 @@ export class ReplayRecorder {
             score += (isPerf ? 10 : 5) * wMult;
           } else if (mode === 'flow') {
             score += isPerf ? 3 : 1;
+          }
+        } else if (ev.type === 'armorHit') {
+          const isShatter = ev.kind === 'shatter';
+          if (mode === 'climax') {
+            score += (isShatter ? 9.5 : 3.5) * wMult + (isDuo ? 2.5 : 0);
+          } else if (mode === 'boss' && ev.isBoss) {
+            score += (isShatter ? 11 : 4) * wMult;
           }
         } else if (ev.type === 'playerHit') {
           if (mode === 'climax') {
@@ -483,6 +500,9 @@ export class ReplayPlayer {
         this.cameraShake = Math.max(this.cameraShake, 0.36);
       }
       this.cb.onParry?.(ev);
+    } else if (ev.type === 'armorHit') {
+      this.cameraShake = Math.max(this.cameraShake, ev.kind === 'shatter' ? 0.45 : 0.24);
+      this.cb.onArmorHit?.(ev);
     } else if (ev.type === 'playerHit') {
       this.cameraShake = Math.max(this.cameraShake, 0.65);
       this.cb.onPlayerHit?.(ev);
@@ -610,7 +630,8 @@ export class ReplayPlayer {
           deflectAngle: eb.defAngle || 0,
           vitals: eb.vitals,
           maxVitals: eb.maxVitals,
-          parryDir: eb.parryDir || 1
+          parryDir: eb.parryDir || 1,
+          armor: alpha < 0.5 ? (ea.armor || null) : (eb.armor || null)
         });
       } else if (alpha < 0.65) {
         enemies.push({
@@ -634,7 +655,8 @@ export class ReplayPlayer {
           deflectAngle: ea.defAngle || 0,
           vitals: ea.vitals,
           maxVitals: ea.maxVitals,
-          parryDir: ea.parryDir || 1
+          parryDir: ea.parryDir || 1,
+          armor: ea.armor || null
         });
       }
     }

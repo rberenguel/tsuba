@@ -447,6 +447,30 @@ const combat = new CombatEngine({
       }
     }
   },
+  onArmorHit(target, zoneId, kind, hpLeft, maxHp, hitPoint = null) {
+    const isShatter = kind === 'shatter';
+    const isBoss = Boolean(target?.isBoss);
+    sound.playArmorCrack(isShatter);
+    scene.spawnArmorHit(target?.id ?? 0, zoneId, kind, isBoss, hitPoint);
+    replayRecorder.recordEvent(combat, {
+      type: 'armorHit',
+      enemyId: target?.id ?? 0,
+      zoneId,
+      kind,
+      isBoss,
+      x: target?.x ?? 0,
+      z: target?.z ?? 0
+    });
+    if (scene.isXRPresenting()) {
+      xrInput.pulsePreset(isShatter ? 'parry-perfect' : 'cut-glance');
+      return;
+    }
+    const proj = target?._armorScreen?.[zoneId];
+    const fx = (proj && proj.valid) ? proj.x : window.innerWidth * 0.5;
+    const fy = (proj && proj.valid) ? proj.y : window.innerHeight * 0.44;
+    addClashFlash(fx, fy, isShatter ? 115 : 64, isBoss ? '#ffda7a' : '#8ef2ff');
+    vibrate(isShatter ? [28, 16, 34] : 18);
+  },
   onOfferChoices(cards, clearedWave) {
     if (scene.isXRPresenting()) {
       const tired = (combat.player.fatigue || 0) >= 2;
@@ -1167,6 +1191,11 @@ function loadReplayClip(clip) {
       const isHeavy = ev.quality === 'heavy';
       scene.sparks.burst({ x: ev.x, y: ev.y, z: ev.z }, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
     },
+    onArmorHit(ev) {
+      const isShatter = ev.kind === 'shatter';
+      sound.playArmorCrack(isShatter);
+      scene.spawnArmorHit(ev.enemyId, ev.zoneId, ev.kind, Boolean(ev.isBoss), { x: ev.x, y: 1.25, z: ev.z });
+    },
     onPlayerHit(ev) {
       if (ev.fatal) sound.playDeath();
       else sound.playCut(true);
@@ -1303,6 +1332,7 @@ try {
   const savedDiff = localStorage.getItem(DIFF_KEY);
   if (!urlHasDiff && savedDiff && Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, savedDiff)) {
     combat.setDifficulty(savedDiff);
+    if (!combat.active) combat.reset();
   }
 } catch (_) {}
 

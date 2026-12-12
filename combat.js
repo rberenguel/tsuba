@@ -141,6 +141,9 @@ const ELITE_POOL = ['odachi', 'niten', 'iaido', 'niten', 'iaido', 'odachi'];
 // Curated 10-wave progression (pure swordsmanship: Ronin -> Niten -> Odachi -> Iaido -> Bosses -> 2v1 gauntlets)
 export const VICTORY_WAVE = 10;
 
+// 6 left/right breakable luminous ō-yoroi Shardplate zones (screen-viewer L/R: -X = L, +X = R)
+export const ARMOR_ZONES = ['sodeL', 'sodeR', 'doL', 'doR', 'kusazuriL', 'kusazuriR'];
+
 export const DIFFICULTY_LEVELS = {
   normal: {
     id: 'normal',
@@ -219,6 +222,33 @@ export const DIFFICULTY_LEVELS = {
     bossVitalBonus: 2,
     vetWave: 3,
     vetBaseChance: 0.38
+  },
+  shura: {
+    id: 'shura',
+    kanji: '修羅',
+    label: 'Shura',
+    armored: true,
+    windupMult: 0.76,
+    speedMult: 1.15,
+    recoveryMult: 0.80,
+    cooldownMult: 0.74,
+    aggroAdd: 0.14,
+    blockAdd: 0.10,
+    feintAdd: 0.14,
+    comboAdd: 0.16,
+    damageMult: 1.30,
+    maxHitCap: 58,
+    maxHitGlassCap: 74,
+    killHealMult: 0.40,
+    bindWoundsHeal: 80,
+    parryStaggerMult: 0.64,
+    guardPerfectMult: 0.78,
+    sharpOffset: 0.06,
+    clashRatioAdd: 0.07,
+    interruptWindow: 0.24,
+    bossVitalBonus: 1,
+    vetWave: 6,
+    vetBaseChance: 0.28
   }
 };
 
@@ -787,6 +817,22 @@ export class CombatEngine {
       const vetChance = Math.min(0.55, spec.vetBaseChance + (this.wave - spec.vetWave) * 0.05);
       if (Math.random() < vetChance) maxVitals = 2;
     }
+    // Shura (Armored Shardplate) mode: 6 left/right floating luminous ō-yoroi plates
+    let armor = null;
+    if (spec.armored) {
+      const plateMaxHp = (bossSpec || maxVitals >= 2) ? 3 : 2;
+      armor = {};
+      for (const z of ARMOR_ZONES) {
+        armor[z] = { hp: plateMaxHp, maxHp: plateMaxHp };
+      }
+      // Early Waves 1–2 non-boss Ronin occasionally leave 1 unarmored seam to reward reading their silhouette
+      if (!bossSpec && maxVitals === 1 && this.wave <= 2 && Math.random() < 0.35) {
+        const gaps = ['sodeL', 'sodeR', 'kusazuriL', 'kusazuriR'];
+        const openZone = gaps[Math.floor(Math.random() * gaps.length)];
+        armor[openZone].hp = 0;
+      }
+    }
+
     const e = {
       id: this._enemySeq++,
       x,
@@ -804,6 +850,8 @@ export class CombatEngine {
       maxVitals,
       vitals: maxVitals,
       bossPhase: 1,
+      armor,
+      _armorScreen: null,
       stance: arch.defaultStance,
       state: 'idle',
       stateTimer: (bossSpec ? 1.35 : 1.10) + (arch.idlePauseAdd || 0),
@@ -1817,6 +1865,98 @@ export class CombatEngine {
     return this._scoreHitZone(geom, target, allowOffscreen).zone;
   }
 
+  // Score which of the 6 left/right floating ō-yoroi plates (or exposed gap!) the player's cut crossed
+  _pickArmorImpact(geom, target, isThrust = false) {
+    const armor = target?.armor;
+    if (!armor) return { breached: true, zoneId: null };
+
+    const w = window.innerWidth || 390;
+    const h = window.innerHeight || 844;
+    const minDim = Math.min(w, h);
+    const dist = this._distTo(target);
+    const distScale = Math.max(0.74, Math.min(1.45, 2.25 / Math.max(1.2, dist)));
+
+    // Prefer exact 3D-projected plate centers from scene.js; fall back cleanly to torso spine proportions
+    const proj = target._armorScreen;
+    const rawCx = (typeof target._screenX === 'number' && target._onScreen !== false) ? target._screenX : w * 0.5;
+    const rawCy = (typeof target._screenY === 'number' && target._onScreen !== false) ? target._screenY : h * 0.45;
+    const topY = typeof target._screenTopY === 'number' ? target._screenTopY : rawCy - minDim * 0.14;
+    const botY = typeof target._screenBotY === 'number' ? target._screenBotY : rawCy + minDim * 0.14;
+    const spanH = Math.max(44, botY - topY);
+    const halfW = spanH * 0.24;
+
+    const fallbackPos = {
+      sodeL:     { x: rawCx - halfW * 1.15, y: topY - spanH * 0.04 },
+      sodeR:     { x: rawCx + halfW * 1.15, y: topY - spanH * 0.04 },
+      doL:       { x: rawCx - halfW * 0.85, y: topY + spanH * 0.44 },
+      doR:       { x: rawCx + halfW * 0.85, y: topY + spanH * 0.44 },
+      kusazuriL: { x: rawCx - halfW * 0.95, y: botY + spanH * 0.14 },
+      kusazuriR: { x: rawCx + halfW * 0.95, y: botY + spanH * 0.14 }
+    };
+
+    const zoneRadius = Math.max(24, minDim * 0.092 * distScale);
+    const distToPoint = (px, py) => {
+      if (!geom) return 0;
+      if (geom.type === 'polyline' && geom.points && geom.points.length >= 2) {
+        let best = Infinity;
+        for (let i = 1; i < geom.points.length; i++) {
+          const a = geom.points[i - 1];
+          const b = geom.points[i];
+          const d = pointToSegmentDist(px, py, a.x, a.y, b.x, b.y);
+          if (d < best) best = d;
+        }
+        return best;
+      }
+      if (geom.type === 'segment') {
+        return pointToSegmentDist(px, py, geom.x0, geom.y0, geom.x1, geom.y1);
+      }
+      return Math.hypot((geom.x ?? rawCx) - px, (geom.y ?? rawCy) - py);
+    };
+
+    let bestExposed = null;
+    let bestArmored = null;
+    let closestAnyArmored = null;
+
+    for (const id of ARMOR_ZONES) {
+      const plate = armor[id];
+      if (!plate) continue;
+      const pt = (proj && proj[id] && proj[id].valid) ? proj[id] : fallbackPos[id];
+      const norm = distToPoint(pt.x, pt.y) / zoneRadius;
+
+      if (plate.hp <= 0) {
+        if (!bestExposed || norm < bestExposed.norm) {
+          bestExposed = { id, norm };
+        }
+      } else {
+        if (!closestAnyArmored || norm < closestAnyArmored.norm) {
+          closestAnyArmored = { id, norm };
+        }
+        // Slight magnetism toward an already-cracked plate so follow-up blows stay cleanly on target
+        const crackedBias = plate.hp < plate.maxHp ? -0.22 : 0;
+        const score = norm + crackedBias;
+        if (!bestArmored || score < bestArmored.score) {
+          bestArmored = { id, norm, score };
+        }
+      }
+    }
+
+    // If all 6 plates are shattered, any cut lands cleanly on flesh!
+    if (!closestAnyArmored) {
+      return { breached: true, zoneId: bestExposed ? bestExposed.id : null };
+    }
+
+    // Cutting or thrusting cleanly through an exposed (shattered) zone reaches flesh underneath!
+    const exposeLimit = isThrust ? 1.18 : 0.92;
+    if (bestExposed && bestExposed.norm <= exposeLimit) {
+      // Ensure the stroke isn't much closer to an intact plate on the opposite side
+      if (!closestAnyArmored || bestExposed.norm <= closestAnyArmored.norm + (isThrust ? 0.35 : 0.16)) {
+        return { breached: true, zoneId: bestExposed.id };
+      }
+    }
+
+    return { breached: false, zoneId: (bestArmored || closestAnyArmored).id };
+  }
+
   _enemyGuardCovers(p, target = this.enemy) {
     const e = target || this.enemy;
     const dist = this._distTo(e);
@@ -1995,6 +2135,65 @@ export class CombatEngine {
 
     e.deflectStreak = 0;
 
+    // Shura Mode: Floating luminous ō-yoroi Shardplate intercepts cuts unless struck through a shattered breach!
+    let breachedArmorZone = null;
+    if (e.armor) {
+      const impact = this._pickArmorImpact(p.slashGeom, e, isThrust);
+      if (!impact.breached && impact.zoneId && e.armor[impact.zoneId]?.hp > 0) {
+        const plate = e.armor[impact.zoneId];
+        const isRiposteHit = e.state === 'parried' || p.counterWindow > 0;
+        const heavyBreaker =
+          isRiposteHit ||
+          isSwallow ||
+          isOneCut ||
+          Boolean(bs.parryKnockback) || // Bokken concussive oak force vs Shardplate!
+          p.build?.blade === 'nodachi' ||
+          (p.lungeBoost >= 0.55 && p.slashPower >= 1.15);
+        const plateDmg = (zone === 'glance' && !isRiposteHit) ? 1 : (heavyBreaker ? 2 : 1);
+        plate.hp = Math.max(0, plate.hp - plateDmg);
+        p.counterWindow = 0;
+        this.stats.hits += 1;
+
+        const shattered = plate.hp <= 0;
+        if (shattered) {
+          e.state = 'stagger';
+          e.stateDur = 0.56;
+          e.stateTimer = 0.56;
+          e.stateT = 0;
+          e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
+          e.currentAttack = null;
+          e.comboLeft = 0;
+          const kbDx = e.x - p.x;
+          const kbDz = e.z - p.z;
+          const kbD = Math.hypot(kbDx, kbDz) || 1;
+          e.vx = (kbDx / kbD) * 1.9;
+          e.vz = (kbDz / kbD) * 1.9;
+          p.stamina = Math.min(this._breathCap(), p.stamina + 8);
+          this.hitStop = 0.068;
+          this.cameraShake = 0.58;
+          this.cb.onArmorHit?.(e, impact.zoneId, 'shatter', 0, plate.maxHp, hitPoint);
+          this.cb.onCallout?.('砕', 'gold');
+          return 'armor_shatter';
+        }
+
+        // Plate cracked — crystalline ring & brief stagger if enemy wasn't already mid-strike
+        if (e.state === 'idle' || e.state === 'recover' || e.state === 'parried' || (e.state === 'windup' && e.stateT < interruptWin)) {
+          e.state = 'stagger';
+          e.stateDur = 0.28;
+          e.stateTimer = 0.28;
+          e.stateT = 0;
+          e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
+          e.currentAttack = null;
+        }
+        this.hitStop = 0.044;
+        this.cameraShake = 0.34;
+        this.cb.onArmorHit?.(e, impact.zoneId, 'crack', plate.hp, plate.maxHp, hitPoint);
+        this.cb.onCallout?.('罅', 'subtle');
+        return 'armor_crack';
+      }
+      breachedArmorZone = impact.zoneId;
+    }
+
     // Contact made! Vital core = lethal (or 1 boss vital); side glance = non-lethal shallow wound
     const isRiposte = e.state === 'parried' || p.counterWindow > 0;
     const isVitalStrike = zone === 'vital' || isRiposte || e.wounds >= 1 || bs.grazeLethal;
@@ -2073,6 +2272,12 @@ export class CombatEngine {
       const kb = e.isBoss ? 4.2 : 3.0;
       e.vx = fwdX * kb;
       e.vz = fwdZ * kb;
+
+      // On Shura Bosses, breaking a vital re-knits the breached Shardplate to cracked (2 HP) in a surge of spirit light!
+      if (e.isBoss && e.armor && breachedArmorZone && e.armor[breachedArmorZone]) {
+        const bp = e.armor[breachedArmorZone];
+        bp.hp = Math.min(bp.maxHp, 2);
+      }
 
       p.bladeBlood = Math.min(1, p.bladeBlood + 0.45);
       this.hitStop = e.isBoss ? 0.07 : 0.058;

@@ -966,7 +966,7 @@ function drawHankoSeal(ctx, cx, cy, size, rng) {
   ctx.restore();
 }
 
-// Authoritative registry of all 14 Swordmaster Collector Seals (all earned strictly within Waves 1–10!)
+// Authoritative registry of all 15 Swordmaster Collector Seals (all earned strictly within Waves 1–10!)
 export const SEAL_CATALOG = [
   { id: 'musashi',    kanji: '武蔵',  label: 'MUSASHI',  shape: 'oval',      color: '#9c2519', inverted: false, hint: 'Beat Wave 10 with Bokken + Zanshin' },
   { id: 'muramasa',   kanji: '妖刀',  label: 'MURAMASA', shape: 'cartouche', color: '#7d0e15', inverted: true,  hint: 'Beat Wave 10 wielding cursed Muramasa' },
@@ -978,6 +978,7 @@ export const SEAL_CATALOG = [
   { id: 'duo_master', kanji: '二対一', label: '2v1',      shape: 'tall',      color: '#1e5c3d', inverted: false, hint: 'Beat Wave 10 in 2v1 Duo Mode' },
   { id: 'master',     kanji: '達人',  label: 'MASTER',   shape: 'square',    color: '#1e3a5f', inverted: true,  hint: 'Beat Wave 10 on Master difficulty' },
   { id: 'kensei',     kanji: '剣聖',  label: 'KENSEI',   shape: 'square',    color: '#8a1218', inverted: true,  hint: 'Beat Wave 10 on Kensei difficulty' },
+  { id: 'shura',      kanji: '修羅',  label: 'SHURA',    shape: 'square',    color: '#126378', inverted: true,  hint: 'Beat Wave 10 in Shura luminous-armor mode' },
   { id: 'breeze',     kanji: '微風',  label: 'BREEZE',   shape: 'circle',    color: '#386f66', inverted: false, hint: 'Reach Wave 5 without taking a single hit' },
   { id: 'flawless',   kanji: '無傷',  label: 'FLAWLESS', shape: 'circle',    color: '#b5841d', inverted: true,  hint: 'Beat Wave 10 without taking a single hit' },
   { id: 'flow',       kanji: '無碍',  label: 'FLOW',     shape: 'oval',      color: '#a87618', inverted: true,  hint: '5 consecutive uncontested kills within Waves 1–10' },
@@ -1022,6 +1023,7 @@ export function getVictorySeals(combat) {
     if (snap.duoMode) push('duo_master');
     if (snap.difficulty === 'master') push('master');
     if (snap.difficulty === 'kensei') push('kensei');
+    if (snap.difficulty === 'shura') push('shura');
     if ((snap.damageTaken ?? 1) === 0) push('flawless');
   }
 
