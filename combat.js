@@ -1932,7 +1932,7 @@ export class CombatEngine {
     return this._scoreHitZone(geom, target, allowOffscreen).zone;
   }
 
-  // Score which of the 6 left/right floating ō-yoroi plates (or exposed gap!) the player's cut crossed
+  // Score which of the 6 left/right floating ō-yoroi plates (or exposed gap!) the player's cut entered first
   _pickArmorImpact(geom, target, isThrust = false) {
     const armor = target?.armor;
     if (!armor) return { breached: true, zoneId: null };
@@ -1960,6 +1960,7 @@ export class CombatEngine {
       kusazuriL: { x: rawCx - halfW * 0.95, y: botY + spanH * 0.18 },
       kusazuriR: { x: rawCx + halfW * 0.95, y: botY + spanH * 0.18 }
     };
+    const getPt = (id) => (proj && proj[id] && proj[id].valid) ? proj[id] : fallbackPos[id];
 
     const zoneRadius = Math.max(26, minDim * 0.095 * distScale);
     const segs = isThrust ? null : this._getSlashSegments(geom, minDim);
@@ -1986,6 +1987,81 @@ export class CombatEngine {
       return { dist: Math.hypot((geom.x ?? rawCx) - px, (geom.y ?? rawCy) - py), alongT: 0 };
     };
 
+    const evalBand = (ptA, ptB) => {
+      if (!segs || segs.length === 0) {
+        const d = pointToSegmentDist(geom?.x ?? rawCx, geom?.y ?? rawCy, ptA.x, ptA.y, ptB.x, ptB.y);
+        return { dist: d, alongT: 0 };
+      }
+      let bestD = Infinity;
+      let bestAlong = 0.5;
+      const n = segs.length;
+      for (let i = 0; i < n; i++) {
+        const [x0, y0, x1, y1] = segs[i];
+        const d = segmentToSegmentDist(x0, y0, x1, y1, ptA.x, ptA.y, ptB.x, ptB.y);
+        if (d < bestD) {
+          bestD = d;
+          // Approximate contact progress along this segment using tier midpoint projection
+          const mx = (ptA.x + ptB.x) * 0.5;
+          const my = (ptA.y + ptB.y) * 0.5;
+          const vx = x1 - x0;
+          const vy = y1 - y0;
+          const lenSq = vx * vx + vy * vy;
+          const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
+          bestAlong = (i + t) / n;
+        }
+      }
+      return { dist: bestD, alongT: bestAlong };
+    };
+
+    // If all 6 plates are already shattered, any cut reaches flesh!
+    const anyIntact = ARMOR_ZONES.some((id) => armor[id] && armor[id].hp > 0);
+    if (!anyIntact) {
+      return { breached: true, zoneId: null };
+    }
+
+    // Physical directional rule: any lateral/diagonal slash MUST strike the leading-side plate FIRST!
+    // Right->Left (cos < -0.25) enters screen-Right plates (*R) first; Left->Right (cos > 0.25) enters screen-Left (*L) first.
+    const slashAng = typeof geom?.angle === 'number' ? geom.angle : (this.player?.slashAngle ?? 0);
+    const cosAng = Math.cos(slashAng);
+    if (!isThrust && segs && Math.abs(cosAng) > 0.25) {
+      const entrySide = cosAng < 0 ? 'R' : 'L';
+      const tiers = ['sode', 'do', 'kusazuri'];
+      let bestCrossed = null;
+      let closestTier = null;
+
+      for (const tier of tiers) {
+        const ptL = getPt(`${tier}L`);
+        const ptR = getPt(`${tier}R`);
+        const entryId = `${tier}${entrySide}`;
+        const entryPt = entrySide === 'R' ? ptR : ptL;
+        const evBand = evalBand(ptL, ptR);
+        const evEntry = evalPoint(entryPt.x, entryPt.y);
+        const bandNorm = evBand.dist / zoneRadius;
+        const entryNorm = evEntry.dist / zoneRadius;
+        const alongT = Math.min(evBand.alongT, evEntry.alongT);
+
+        if (!closestTier || bandNorm < closestTier.bandNorm) {
+          closestTier = { tier, entryId, bandNorm };
+        }
+        if (bandNorm <= 1.05 || entryNorm <= 1.05) {
+          // Among tiers genuinely crossed by the slash, favor the FIRST tier the blade enters along the sweep
+          const score = Math.min(bandNorm, entryNorm) * 0.55 + alongT * 0.55;
+          if (!bestCrossed || score < bestCrossed.score) {
+            bestCrossed = { tier, entryId, score };
+          }
+        }
+      }
+
+      const chosen = bestCrossed || closestTier;
+      const entryPlate = armor[chosen.entryId];
+      if (entryPlate && entryPlate.hp > 0) {
+        return { breached: false, zoneId: chosen.entryId };
+      }
+      // Leading plate on this tier is already shattered — the cut slices cleanly into the exposed breach!
+      return { breached: true, zoneId: chosen.entryId };
+    }
+
+    // Pure vertical cuts (|cos| <= 0.25) & direct point-thrusts (Tsuki): pick the exact crossed/aimed plate
     let bestExposed = null;
     let bestArmored = null;
     let closestAnyArmored = null;
@@ -1993,7 +2069,7 @@ export class CombatEngine {
     for (const id of ARMOR_ZONES) {
       const plate = armor[id];
       if (!plate) continue;
-      const pt = (proj && proj[id] && proj[id].valid) ? proj[id] : fallbackPos[id];
+      const pt = getPt(id);
       const ev = evalPoint(pt.x, pt.y);
       const norm = ev.dist / zoneRadius;
 
@@ -2005,27 +2081,17 @@ export class CombatEngine {
         if (!closestAnyArmored || norm < closestAnyArmored.norm) {
           closestAnyArmored = { id, norm };
         }
-        // Favor the plate your blade enters FIRST on horizontal/diagonal cuts (so R->L hits right plates first!),
-        // and only apply gentle cracked-plate magnetism when the stroke actually crosses that cracked plate.
-        const entryTie = segs ? ev.alongT * 0.18 : 0;
-        const crackedBias = (plate.hp < plate.maxHp && norm <= 1.05) ? -0.12 : 0;
-        const score = norm + entryTie + crackedBias;
+        const entryTie = segs ? ev.alongT * 0.35 : 0;
+        const score = norm + entryTie;
         if (!bestArmored || score < bestArmored.score) {
           bestArmored = { id, norm, score };
         }
       }
     }
 
-    // If all 6 plates are shattered, any cut lands cleanly on flesh!
-    if (!closestAnyArmored) {
-      return { breached: true, zoneId: bestExposed ? bestExposed.id : null };
-    }
-
-    // Cutting or thrusting cleanly through an exposed (shattered) zone reaches flesh underneath!
     const exposeLimit = isThrust ? 1.20 : 0.96;
     if (bestExposed && bestExposed.norm <= exposeLimit) {
-      // Ensure the stroke isn't much closer to an intact plate on the opposite side
-      if (!closestAnyArmored || bestExposed.norm <= closestAnyArmored.norm + (isThrust ? 0.35 : 0.18)) {
+      if (!closestAnyArmored || bestExposed.norm <= closestAnyArmored.norm + (isThrust ? 0.35 : 0.16)) {
         return { breached: true, zoneId: bestExposed.id };
       }
     }
