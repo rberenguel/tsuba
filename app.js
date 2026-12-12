@@ -115,6 +115,8 @@ const btnModeSolo = document.getElementById('btn-mode-solo');
 const btnModeDuo = document.getElementById('btn-mode-duo');
 const diffToggleEl = document.getElementById('diff-toggle');
 const diffOptBtns = Array.from(document.querySelectorAll('.diff-opt'));
+const btnArmorMod = document.getElementById('btn-armor-mod');
+const armorModPillEl = document.getElementById('armor-mod-pill');
 const btnSeals = document.getElementById('btn-seals');
 const sealsMenuCountEl = document.getElementById('seals-menu-count');
 const sealsOverlay = document.getElementById('seals-overlay');
@@ -126,6 +128,7 @@ let duelPausedInMenu = false;
 const RECORDS_KEY = 'tsuba_records_v1';
 const SEALS_KEY = 'tsuba_seals_v1';
 const DIFF_KEY = 'tsuba_diff_v1';
+const ARMOR_KEY = 'tsuba_armor_v1';
 let recordedSealsThisRun = new Set();
 
 function loadSealHistory() {
@@ -164,12 +167,35 @@ function recordEarnedSeals() {
     if (recordedSealsThisRun.has(s.id)) continue;
     recordedSealsThisRun.add(s.id);
     const prev = hist[s.id];
-    hist[s.id] = {
+    const nextRec = {
       count: (prev?.count || 0) + 1,
       firstAt: prev?.firstAt || now,
       lastAt: now
     };
+    if (prev?.armoredCount) nextRec.armoredCount = prev.armoredCount;
+    if (prev?.tiers) nextRec.tiers = { ...prev.tiers };
+    if (s.armoredMod) {
+      nextRec.armoredCount = (nextRec.armoredCount || 0) + 1;
+    }
+    if (s.id === 'shura' && s.armoredTier) {
+      nextRec.tiers = { ...(nextRec.tiers || {}), [s.armoredTier]: ((nextRec.tiers?.[s.armoredTier]) || 0) + 1 };
+    }
+    hist[s.id] = nextRec;
     changed = true;
+
+    // Master+Plate & Kensei+Plate also advance the Shura Armored Conqueror vault seal + its tier pips!
+    if (s.armoredMod && s.id !== 'shura' && !recordedSealsThisRun.has('shura')) {
+      recordedSealsThisRun.add('shura');
+      const sp = hist.shura;
+      const tierKey = s.armoredTier || s.id;
+      hist.shura = {
+        count: (sp?.count || 0) + 1,
+        armoredCount: (sp?.armoredCount || 0) + 1,
+        tiers: { ...(sp?.tiers || {}), [tierKey]: ((sp?.tiers?.[tierKey]) || 0) + 1 },
+        firstAt: sp?.firstAt || now,
+        lastAt: now
+      };
+    }
   }
   if (changed) {
     saveSealHistory(hist);
@@ -187,6 +213,7 @@ function renderSealsVault() {
   for (const seal of SEAL_CATALOG) {
     const rec = hist[seal.id];
     const count = rec?.count || 0;
+    const armoredCount = rec?.armoredCount || 0;
     const isUnlocked = count > 0;
     if (isUnlocked) {
       unlocked++;
@@ -199,13 +226,33 @@ function renderSealsVault() {
     const chars = Array.from(seal.kanji || '');
     const kanjiHtml = chars.map((ch) => `<span>${ch}</span>`).join('');
     const badgeHtml = isUnlocked ? `<span class="seal-count-badge">×${count}</span>` : '';
-    const stampClasses = `seal-stamp shape-${seal.shape}${seal.inverted && isUnlocked ? ' inverted' : ''}`;
+    const hasArmorMod = isUnlocked && (armoredCount > 0 || seal.isPlateMastery);
+    const armorBadgeHtml = (!seal.isPlateMastery && armoredCount > 0)
+      ? `<span class="seal-armor-badge">鎧×${armoredCount}</span>`
+      : '';
+    const crestHtml = hasArmorMod ? '<span class="seal-armor-crest">鎧</span>' : '';
+    const stampClasses = `seal-stamp shape-${seal.shape}${seal.inverted && isUnlocked ? ' inverted' : ''}${hasArmorMod ? ' armored-mod' : ''}`;
+
+    let tierPipsHtml = '';
+    if (seal.isPlateMastery) {
+      const tiers = rec?.tiers || {};
+      const pipDefs = [
+        { k: 'normal', kanji: '浪', title: 'Ronin + Plate' },
+        { k: 'master', kanji: '達', title: 'Master + Plate' },
+        { k: 'kensei', kanji: '剣', title: 'Kensei + Plate' }
+      ];
+      tierPipsHtml = `<div class="seal-tier-pips">${pipDefs.map((d) =>
+        `<span class="seal-tier-pip${(tiers[d.k] || 0) > 0 ? ' lit' : ''}" title="${d.title}">${d.kanji}</span>`
+      ).join('')}</div>`;
+    }
 
     tile.innerHTML = `
+      ${armorBadgeHtml}
       ${badgeHtml}
-      <div class="${stampClasses}" style="--seal-color:${seal.color}">${kanjiHtml}</div>
+      <div class="${stampClasses}" style="--seal-color:${seal.color}">${kanjiHtml}${crestHtml}</div>
       <div class="seal-name">${seal.label}</div>
       <div class="seal-hint">${seal.hint}</div>
+      ${tierPipsHtml}
     `;
     sealsGridEl.appendChild(tile);
   }
@@ -707,6 +754,7 @@ function startDuel() {
   if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
   if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+  if (btnArmorMod) btnArmorMod.classList.remove('hidden');
   if (btnSeals) btnSeals.classList.remove('hidden');
 
   recordedSealsThisRun = new Set();
@@ -741,6 +789,7 @@ function resumeDuel() {
   if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
   if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+  if (btnArmorMod) btnArmorMod.classList.remove('hidden');
   if (btnSeals) btnSeals.classList.remove('hidden');
 
   menuOverlay.classList.add('hidden');
@@ -766,6 +815,7 @@ function showMenu() {
     if (btnPauseMenu) btnPauseMenu.classList.remove('hidden');
     if (modeToggleEl) modeToggleEl.classList.add('hidden');
     if (diffToggleEl) diffToggleEl.classList.add('hidden');
+    if (btnArmorMod) btnArmorMod.classList.add('hidden');
     if (btnSeals) btnSeals.classList.add('hidden');
   } else {
     duelPausedInMenu = false;
@@ -774,6 +824,7 @@ function showMenu() {
     if (btnPauseMenu) btnPauseMenu.classList.add('hidden');
     if (modeToggleEl) modeToggleEl.classList.remove('hidden');
     if (diffToggleEl) diffToggleEl.classList.remove('hidden');
+    if (btnArmorMod) btnArmorMod.classList.remove('hidden');
     if (btnSeals) btnSeals.classList.remove('hidden');
     updateSealsMenuCounter();
     syncModeToggleUi();
@@ -798,8 +849,11 @@ function showVictory() {
   const diffSpec = DIFFICULTY_LEVELS[combat.difficulty] || DIFFICULTY_LEVELS.normal;
   const vicSub = victoryOverlay.querySelector('.wave-sub');
   if (vicSub) {
-    vicSub.textContent = combat.difficulty && combat.difficulty !== 'normal'
-      ? `Wave 10 · Kensei Felled · ${diffSpec.label}`
+    const tierSuffix = (combat.difficulty && combat.difficulty !== 'normal')
+      ? `${diffSpec.label}${combat.armorMode ? ' + 鎧' : ''}`
+      : (combat.armorMode ? 'Ronin + 鎧' : '');
+    vicSub.textContent = tierSuffix
+      ? `Wave 10 · Kensei Felled · ${tierSuffix}`
       : 'Wave 10 · Kensei Felled';
   }
   if (vicKills) vicKills.textContent = String(combat.kills);
@@ -827,8 +881,11 @@ function showResult() {
   };
   const diffSpec = DIFFICULTY_LEVELS[combat.difficulty] || DIFFICULTY_LEVELS.normal;
   if (resultWaveSub) {
-    resultWaveSub.textContent = combat.difficulty && combat.difficulty !== 'normal'
-      ? `Wave ${combat.wave} · ${diffSpec.label}`
+    const tierSuffix = (combat.difficulty && combat.difficulty !== 'normal')
+      ? `${diffSpec.label}${combat.armorMode ? ' + 鎧' : ''}`
+      : (combat.armorMode ? 'Ronin + 鎧' : '');
+    resultWaveSub.textContent = tierSuffix
+      ? `Wave ${combat.wave} · ${tierSuffix}`
       : `Wave ${combat.wave}`;
   }
   statKills.textContent = String(run.kills);
@@ -1283,6 +1340,7 @@ let loadedAppVersion = '';
 function syncModeToggleUi() {
   const isDuo = Boolean(combat.duoMode);
   const diff = combat.difficulty || 'normal';
+  const isArmored = Boolean(combat.armorMode);
   if (btnModeSolo) {
     btnModeSolo.classList.toggle('active', !isDuo);
     btnModeSolo.setAttribute('aria-checked', String(!isDuo));
@@ -1296,11 +1354,19 @@ function syncModeToggleUi() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-checked', String(active));
   }
+  if (btnArmorMod) {
+    btnArmorMod.classList.toggle('active', isArmored);
+    btnArmorMod.setAttribute('aria-checked', String(isArmored));
+  }
+  if (armorModPillEl) {
+    armorModPillEl.textContent = isArmored ? '+鎧 ON' : 'OFF';
+  }
   const vEl = document.getElementById('app-version');
   if (vEl && loadedAppVersion) {
     const parts = [`v${loadedAppVersion}`];
     if (isDuo) parts.push('DUO');
     if (diff !== 'normal') parts.push((DIFFICULTY_LEVELS[diff]?.label || diff).toUpperCase());
+    if (isArmored) parts.push('+鎧');
     vEl.textContent = parts.join(' · ');
   }
 }
@@ -1326,14 +1392,47 @@ function selectDifficulty(diffId) {
   vibrate(10);
 }
 
-// Restore saved difficulty preference unless URL explicitly specified ?diff=
+function toggleArmorMode() {
+  combat.setArmorMode(!combat.armorMode);
+  try { localStorage.setItem(ARMOR_KEY, combat.armorMode ? '1' : '0'); } catch (_) {}
+  if (!combat.active) {
+    combat.reset();
+    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  }
+  syncModeToggleUi();
+  vibrate(12);
+}
+
+// Restore saved difficulty & Plate modifier preferences unless URL explicitly specified them
 try {
-  const urlHasDiff = new URLSearchParams(window.location.search).has('diff') ||
-    new URLSearchParams(window.location.search).has('difficulty');
+  const qs = new URLSearchParams(window.location.search);
+  const urlHasDiff = qs.has('diff') || qs.has('difficulty');
+  const urlHasArmor = qs.has('armor') || qs.has('plate');
   const savedDiff = localStorage.getItem(DIFF_KEY);
-  if (!urlHasDiff && savedDiff && Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, savedDiff)) {
-    combat.setDifficulty(savedDiff);
-    if (!combat.active) combat.reset();
+  const savedArmor = localStorage.getItem(ARMOR_KEY);
+  let needsReset = false;
+  if (!urlHasDiff && savedDiff) {
+    if (savedDiff === 'shura') {
+      // Seamless migration from legacy 4th Shura difficulty -> Master + Plate modifier
+      combat.setDifficulty('master');
+      if (!urlHasArmor && savedArmor === null) combat.setArmorMode(true);
+      try {
+        localStorage.setItem(DIFF_KEY, 'master');
+        if (savedArmor === null) localStorage.setItem(ARMOR_KEY, '1');
+      } catch (_) {}
+      needsReset = true;
+    } else if (Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, savedDiff)) {
+      combat.setDifficulty(savedDiff);
+      needsReset = true;
+    }
+  }
+  if (!urlHasArmor && savedArmor !== null) {
+    combat.setArmorMode(savedArmor === '1');
+    needsReset = true;
+  }
+  if (needsReset && !combat.active) {
+    combat.reset();
+    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
   }
 } catch (_) {}
 
@@ -1342,6 +1441,7 @@ btnModeDuo?.addEventListener('click', () => selectDuelMode(true));
 for (const btn of diffOptBtns) {
   btn.addEventListener('click', () => selectDifficulty(btn.dataset.diff || 'normal'));
 }
+btnArmorMod?.addEventListener('click', toggleArmorMode);
 btnSeals?.addEventListener('click', openSealsVault);
 btnSealsClose?.addEventListener('click', closeSealsVault);
 syncModeToggleUi();
@@ -1351,28 +1451,17 @@ const btnChangelogToggle = document.getElementById('btn-changelog-toggle');
 const changelogDrawer = document.getElementById('changelog-drawer');
 const btnDebugPi = document.getElementById('btn-debug-pi');
 const debugDrawer = document.getElementById('debug-drawer');
-const chkDebugArmor = document.getElementById('chk-debug-armor');
 const chkDebugZones = document.getElementById('chk-debug-zones');
 let debugShowArmorZones = false;
 let debugLastArmorHit = null;
 
 function syncDebugPiUi() {
-  const anyOn = Boolean(combat.debugArmorAll || debugShowArmorZones);
-  if (btnDebugPi) btnDebugPi.classList.toggle('active', anyOn);
+  if (btnDebugPi) btnDebugPi.classList.toggle('active', Boolean(debugShowArmorZones));
 }
 
 btnDebugPi?.addEventListener('click', () => {
   if (!debugDrawer) return;
   debugDrawer.classList.toggle('hidden');
-});
-
-chkDebugArmor?.addEventListener('change', () => {
-  combat.debugArmorAll = Boolean(chkDebugArmor.checked);
-  if (!combat.active) {
-    combat.reset();
-    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
-  }
-  syncDebugPiUi();
 });
 
 chkDebugZones?.addEventListener('change', () => {

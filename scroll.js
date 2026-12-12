@@ -966,23 +966,26 @@ function drawHankoSeal(ctx, cx, cy, size, rng) {
   ctx.restore();
 }
 
-// Authoritative registry of all 15 Swordmaster Collector Seals (all earned strictly within Waves 1–10!)
+// Authoritative registry of all 18 Swordmaster Collector Seals (all earned strictly within Waves 1–10!)
 export const SEAL_CATALOG = [
-  { id: 'musashi',    kanji: '武蔵',  label: 'MUSASHI',  shape: 'oval',      color: '#9c2519', inverted: false, hint: 'Beat Wave 10 with Bokken + Zanshin' },
-  { id: 'muramasa',   kanji: '妖刀',  label: 'MURAMASA', shape: 'cartouche', color: '#7d0e15', inverted: true,  hint: 'Beat Wave 10 wielding cursed Muramasa' },
-  { id: 'kojiro',     kanji: '小次郎', label: 'KOJIRŌ',   shape: 'tall',      color: '#1f3c6b', inverted: false, hint: 'Beat Wave 10 with Nodachi + Swallow Reversal' },
-  { id: 'one_cut',    kanji: '一太刀', label: 'ONE CUT',  shape: 'tall',      color: '#9c6a16', inverted: true,  hint: 'Beat Wave 10 carrying cursed One Cut' },
-  { id: 'unbroken',   kanji: '不屈',  label: 'UNBROKEN', shape: 'circle',    color: '#8f5d16', inverted: false, hint: 'Beat Wave 10 without using Bind Wounds' },
-  { id: 'gale',       kanji: '疾風',  label: 'GALE',     shape: 'oval',      color: '#1f5466', inverted: true,  hint: 'Beat Wave 10 in under 3 minutes' },
-  { id: 'purist',     kanji: '無銘',  label: 'PURIST',   shape: 'square',    color: '#2b241e', inverted: false, hint: 'Beat Wave 10 with starting Katana & zero cards' },
-  { id: 'duo_master', kanji: '二対一', label: '2v1',      shape: 'tall',      color: '#1e5c3d', inverted: false, hint: 'Beat Wave 10 in 2v1 Duo Mode' },
-  { id: 'master',     kanji: '達人',  label: 'MASTER',   shape: 'square',    color: '#1e3a5f', inverted: true,  hint: 'Beat Wave 10 on Master difficulty' },
-  { id: 'kensei',     kanji: '剣聖',  label: 'KENSEI',   shape: 'square',    color: '#8a1218', inverted: true,  hint: 'Beat Wave 10 on Kensei difficulty' },
-  { id: 'shura',      kanji: '修羅',  label: 'SHURA',    shape: 'square',    color: '#126378', inverted: true,  hint: 'Beat Wave 10 in Shura luminous-armor mode' },
-  { id: 'breeze',     kanji: '微風',  label: 'BREEZE',   shape: 'circle',    color: '#386f66', inverted: false, hint: 'Reach Wave 5 without taking a single hit' },
-  { id: 'flawless',   kanji: '無傷',  label: 'FLAWLESS', shape: 'circle',    color: '#b5841d', inverted: true,  hint: 'Beat Wave 10 without taking a single hit' },
-  { id: 'flow',       kanji: '無碍',  label: 'FLOW',     shape: 'oval',      color: '#a87618', inverted: true,  hint: '5 consecutive uncontested kills within Waves 1–10' },
-  { id: 'aiuchi',     kanji: '相討',  label: 'AIUCHI',   shape: 'cartouche', color: '#7a1622', inverted: true,  hint: 'Fell a rival on the blow that slays you (Waves 1–10)' }
+  { id: 'musashi',    kanji: '武蔵',  label: 'MUSASHI',    shape: 'oval',      color: '#9c2519', inverted: false, hint: 'Beat Wave 10 with Bokken + Zanshin' },
+  { id: 'muramasa',   kanji: '妖刀',  label: 'MURAMASA',   shape: 'cartouche', color: '#7d0e15', inverted: true,  hint: 'Beat Wave 10 wielding cursed Muramasa' },
+  { id: 'kojiro',     kanji: '小次郎', label: 'KOJIRŌ',     shape: 'tall',      color: '#1f3c6b', inverted: false, hint: 'Beat Wave 10 with Nodachi + Swallow Reversal' },
+  { id: 'one_cut',    kanji: '一太刀', label: 'ONE CUT',    shape: 'tall',      color: '#9c6a16', inverted: true,  hint: 'Beat Wave 10 carrying cursed One Cut' },
+  { id: 'unbroken',   kanji: '不屈',  label: 'UNBROKEN',   shape: 'circle',    color: '#8f5d16', inverted: false, hint: 'Beat Wave 10 without using Bind Wounds' },
+  { id: 'gale',       kanji: '疾風',  label: 'GALE',       shape: 'oval',      color: '#1f5466', inverted: true,  hint: 'Beat Wave 10 in under 3 minutes' },
+  { id: 'purist',     kanji: '無銘',  label: 'PURIST',     shape: 'square',    color: '#2b241e', inverted: false, hint: 'Beat Wave 10 with starting Katana & zero cards' },
+  { id: 'duo_master', kanji: '二対一', label: '2v1',        shape: 'tall',      color: '#1e5c3d', inverted: false, hint: 'Beat Wave 10 in 2v1 Duo Mode' },
+  { id: 'master',     kanji: '達人',  label: 'MASTER',     shape: 'square',    color: '#1e3a5f', inverted: true,  hint: 'Beat Wave 10 on Master (+鎧 with Plate)' },
+  { id: 'kensei',     kanji: '剣聖',  label: 'KENSEI',     shape: 'square',    color: '#8a1218', inverted: true,  hint: 'Beat Wave 10 on Kensei (+鎧 with Plate)' },
+  { id: 'shura',      kanji: '修羅',  label: 'SHURA',      shape: 'square',    color: '#126378', inverted: true,  isPlateMastery: true, hint: 'Beat Wave 10 with Plate ON (any tier)' },
+  { id: 'kabutowari', kanji: '兜割',  label: 'KABUTOWARI', shape: 'tall',      color: '#145a74', inverted: false, hint: 'Fell an armored boss via a shattered Kabuto breach (Waves 1–10)' },
+  { id: 'pinpoint',   kanji: '一点',  label: 'PINPOINT',   shape: 'circle',    color: '#186b7a', inverted: false, hint: 'Slay 6 armored rivals shattering only 1 plate each (Waves 1–10)' },
+  { id: 'unmade',     kanji: '全砕',  label: 'UNMADE',     shape: 'cartouche', color: '#1a4c6e', inverted: true,  hint: 'Shatter all 6 plates on one rival before felling them (Waves 1–10)' },
+  { id: 'breeze',     kanji: '微風',  label: 'BREEZE',     shape: 'circle',    color: '#386f66', inverted: false, hint: 'Reach Wave 5 without taking a single hit' },
+  { id: 'flawless',   kanji: '無傷',  label: 'FLAWLESS',   shape: 'circle',    color: '#b5841d', inverted: true,  hint: 'Beat Wave 10 without taking a single hit' },
+  { id: 'flow',       kanji: '無碍',  label: 'FLOW',       shape: 'oval',      color: '#a87618', inverted: true,  hint: '5 consecutive uncontested kills within Waves 1–10' },
+  { id: 'aiuchi',     kanji: '相討',  label: 'AIUCHI',     shape: 'cartouche', color: '#7a1622', inverted: true,  hint: 'Fell a rival on the blow that slays you (Waves 1–10)' }
 ];
 
 const SEAL_BY_ID = new Map(SEAL_CATALOG.map((s) => [s.id, s]));
@@ -996,6 +999,7 @@ export function getVictorySeals(combat) {
           passives: [...(combat.player?.build?.passives || [])],
           duoMode: Boolean(combat.duoMode),
           difficulty: combat.difficulty || 'normal',
+          armorMode: Boolean(combat.armorMode),
           damageTaken: combat.stats?.damageTaken ?? 1,
           cardsTaken: combat.stats?.cardsTaken ?? 1,
           usedBindWounds: Boolean(combat.stats?.usedBindWounds),
@@ -1005,13 +1009,14 @@ export function getVictorySeals(combat) {
   );
 
   const seals = [];
-  const push = (id) => {
+  const push = (id, overrides = null) => {
     const s = SEAL_BY_ID.get(id);
-    if (s) seals.push(s);
+    if (s) seals.push(overrides ? { ...s, ...overrides } : s);
   };
 
   if (snap) {
     const passives = new Set(snap.passives || []);
+    const armored = Boolean(snap.armorMode);
 
     if (snap.blade === 'bokken' && passives.has('zanshin')) push('musashi');
     if (snap.blade === 'muramasa') push('muramasa');
@@ -1021,11 +1026,23 @@ export function getVictorySeals(combat) {
     if (typeof snap.elapsed === 'number' && snap.elapsed > 0 && snap.elapsed <= 180) push('gale');
     if (snap.blade === 'katana' && passives.size === 0 && snap.cardsTaken === 0) push('purist');
     if (snap.duoMode) push('duo_master');
-    if (snap.difficulty === 'master') push('master');
-    if (snap.difficulty === 'kensei') push('kensei');
-    if (snap.difficulty === 'shura') push('shura');
+
+    // Difficulty Seal + optional Luminous Plate (+鎧) seal modifier!
+    if (snap.difficulty === 'master') {
+      push('master', armored ? { armoredMod: true, armoredTier: 'master', label: 'MASTER + 鎧' } : null);
+    } else if (snap.difficulty === 'kensei') {
+      push('kensei', armored ? { armoredMod: true, armoredTier: 'kensei', label: 'KENSEI + 鎧' } : null);
+    } else if (armored) {
+      push('shura', { kanji: '浪人', label: 'RONIN + 鎧', color: '#7a5216', armoredMod: true, armoredTier: 'normal' });
+    }
+
     if ((snap.damageTaken ?? 1) === 0) push('flawless');
   }
+
+  // Plate-mastery achievements (strictly within Waves 1–10)
+  if (combat?.kabutowariEarned) push('kabutowari');
+  if (combat?.pinpointEarned) push('pinpoint');
+  if (combat?.unmadeEarned) push('unmade');
 
   // Breeze: Reached Wave 5 without taking a single hit (strictly within Waves 1–10)
   if (combat?.breezeEarned || (!combat?.endlessMode && (combat?.wave || 1) >= 5 && (combat?.wave || 1) <= 10 && (combat?.stats?.damageTaken ?? 1) === 0)) {
@@ -1118,6 +1135,34 @@ function drawCollectorSeal(ctx, seal, cx, cy, rng) {
     const sx = (rng() - 0.5) * (w - 6);
     const sy = (rng() - 0.5) * (h - 6);
     ctx.fillRect(sx, sy, 1.4 + rng() * 1.8, 1.2 + rng() * 1.6);
+  }
+
+  // Luminous Plate (+鎧) seal modifier: spirit-teal outer frame + carved 鎧 corner counter-stamp!
+  if (seal.armoredMod) {
+    ctx.strokeStyle = '#12738c';
+    ctx.globalAlpha = 0.88;
+    ctx.lineWidth = 2.4;
+    traceShape(-4.2);
+    ctx.stroke();
+    ctx.globalAlpha = 1.0;
+
+    const bx = w * 0.44;
+    const by = -h * 0.42;
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.beginPath();
+    ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#106980';
+    ctx.fill();
+    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = '#f4ecda';
+    ctx.stroke();
+    ctx.font = '700 16px "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif';
+    ctx.fillStyle = '#f4ecda';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('鎧', 0, 1);
+    ctx.restore();
   }
 
   // Tiny crisp English honorific subtitle cleanly beneath the stamp
@@ -1469,7 +1514,8 @@ export function renderRunScroll(combat, quote = '') {
 
   // Hand-drawn ink stat glyphs paired with kanji + figures so every metric reads at a glance
   const isVictory = Boolean(combat.victoryTriggered && combat.player.hp > 0);
-  const diffTag = combat.difficulty === 'kensei' ? ' · 剣聖' : combat.difficulty === 'master' ? ' · 達人' : '';
+  const baseDiffTag = combat.difficulty === 'kensei' ? '剣聖' : combat.difficulty === 'master' ? '達人' : (combat.armorMode ? '浪人' : '');
+  const diffTag = baseDiffTag ? ` · ${baseDiffTag}${combat.armorMode ? '+鎧' : ''}` : '';
   const statItems = [
     { kind: isVictory ? 'victory' : 'wave', text: (isVictory ? '勝 VICTORY' : `波 ${combat.wave || 1}`) + diffTag },
     { kind: 'cuts', text: `斬 ${combat.kills || 0}` },

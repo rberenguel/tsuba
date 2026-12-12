@@ -1040,7 +1040,7 @@ html, body {
   margin-top: 8px;
   padding: 3px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.035);
@@ -1093,11 +1093,70 @@ html, body {
   color: #ffc5bf;
 }
 
-.diff-opt[data-diff="shura"].active {
-  background: rgba(42, 168, 206, 0.22);
+.armor-mod-btn {
+  appearance: none;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(242, 236, 225, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.armor-mod-left {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.armor-mod-kanji {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.armor-mod-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.armor-mod-sub {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0.62;
+}
+
+.armor-mod-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(242, 236, 225, 0.52);
+}
+
+.armor-mod-btn.active {
+  background: rgba(34, 152, 188, 0.20);
   border-color: rgba(116, 232, 255, 0.62);
-  color: #c8f7ff;
-  box-shadow: 0 0 14px rgba(116, 232, 255, 0.22);
+  color: #d6f9ff;
+  box-shadow: 0 0 14px rgba(116, 232, 255, 0.18);
+}
+
+.armor-mod-btn.active .armor-mod-pill {
+  background: rgba(116, 232, 255, 0.22);
+  border-color: rgba(154, 240, 255, 0.72);
+  color: #e8fcff;
 }
 
 .seals-menu-btn {
@@ -1212,7 +1271,23 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
+.seal-armor-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(32, 152, 188, 0.28);
+  border: 1px solid rgba(116, 232, 255, 0.65);
+  color: #d4f8ff;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
 .seal-stamp {
+  position: relative;
   font-family: "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
   font-weight: 700;
   display: flex;
@@ -1234,6 +1309,58 @@ html, body {
   background: var(--seal-color, #8f5d16);
   color: #f6efe0;
   border-color: rgba(246, 239, 224, 0.55);
+}
+
+.seal-stamp.armored-mod {
+  box-shadow:
+    0 0 0 2px rgba(116, 232, 255, 0.72),
+    0 0 14px rgba(82, 214, 245, 0.36),
+    0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.seal-armor-crest {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #106a82;
+  border: 1.5px solid #9ef2ff;
+  color: #eefcff;
+  font-size: 10px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.seal-tier-pips {
+  display: flex;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.seal-tier-pip {
+  width: 20px;
+  height: 18px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid rgba(242, 236, 225, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(242, 236, 225, 0.34);
+}
+
+.seal-tier-pip.lit {
+  border-color: rgba(116, 232, 255, 0.72);
+  background: rgba(34, 152, 188, 0.30);
+  color: #e2fbff;
+  box-shadow: 0 0 8px rgba(116, 232, 255, 0.28);
 }
 
 .seal-stamp.shape-circle {

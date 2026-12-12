@@ -160,17 +160,22 @@
             <span class="diff-kanji">剣聖</span>
             <span>Kensei</span>
           </button>
-          <button id="btn-diff-shura" class="diff-opt" data-diff="shura" type="button" role="radio" aria-checked="false">
-            <span class="diff-kanji">修羅</span>
-            <span>Shura</span>
-          </button>
         </div>
+
+        <button id="btn-armor-mod" class="armor-mod-btn" type="button" role="switch" aria-checked="false">
+          <span class="armor-mod-left">
+            <span class="armor-mod-kanji">鎧</span>
+            <span class="armor-mod-label">PLATE</span>
+            <span class="armor-mod-sub">All rivals armored</span>
+          </span>
+          <span id="armor-mod-pill" class="armor-mod-pill">OFF</span>
+        </button>
 
         <button id="btn-start" class="primary-btn">DRAW</button>
         <button id="btn-pause-menu" class="secondary-btn hidden" type="button">MAIN MENU</button>
         <button id="btn-seals" class="seals-menu-btn" type="button">
           <span>印 · SEALS</span>
-          <span id="seals-menu-count" class="seals-menu-count">0 / 15</span>
+          <span id="seals-menu-count" class="seals-menu-count">0 / 18</span>
         </button>
 
         <!-- Shown automatically only on WebXR-capable headsets (e.g. Meta Quest Browser) -->
@@ -190,20 +195,16 @@
 
         <div id="changelog-drawer" class="changelog hidden">
           <ul>
-            <li><strong>Shura Mode (修羅 · Luminous Ō-yoroi):</strong> 4th tier where rivals wear 6-piece left/right floating spirit-lit ō-yoroi armor — crack &amp; shatter a section to cut through the breach, plus new 修羅 Collector Seal</li>
+            <li><strong>Luminous Plate Modifier (鎧 · +PLATE):</strong> Toggle 6-piece floating ō-yoroi armor on any tier (Ronin, Master or Kensei) — crack &amp; shatter a section to cut through, earn the <strong>+鎧</strong> Difficulty Seal modifier &amp; 3 new armor-mastery seals (兜割 · 一点 · 全砕)</li>
             <li><strong>Out-of-Body Highlight Replay (REPLAY · 影):</strong> 60Hz cinematic replay of your Best Duel, Flow Streak, Boss Duel &amp; Finale with portrait framing, 3 camera angles &amp; video export</li>
-            <li><strong>Difficulty Tiers &amp; Seals Vault (印 · SEALS):</strong> Ronin, Master, Kensei &amp; Shura modes, 15 Wave-10 Collector Seals &amp; Main Menu return from Pause/Fallen/Victory</li>
+            <li><strong>Difficulty Tiers &amp; Seals Vault (印 · SEALS):</strong> Ronin, Master &amp; Kensei modes, 18 Wave-10 Collector Seals, layered steel/crystal Foley audio &amp; Main Menu return</li>
             <li><strong>Crisper Combat &amp; Parries:</strong> Fixed horizontal 3D attack direction mirroring, tightened Master/Kensei stagger windows, locked 2v1 focus &amp; progressive Endless scaling</li>
           </ul>
         </div>
 
-        <!-- Subtle π dev/debug drawer (challenge & hitbox diagnostics only — zero cheats) -->
+        <!-- Subtle π dev/debug drawer (hitbox diagnostics only — zero cheats) -->
         <div id="debug-drawer" class="debug-drawer hidden">
           <div class="debug-title">π · DEBUG</div>
-          <label class="debug-row">
-            <input id="chk-debug-armor" type="checkbox" />
-            <span>Plate on all tiers (鎧)</span>
-          </label>
           <label class="debug-row">
             <input id="chk-debug-zones" type="checkbox" />
             <span>Show 6-zone armor rings (◎)</span>
@@ -326,7 +327,7 @@
         <div class="seals-head">
           <div class="seals-head-text">
             <h2>印 · SEALS</h2>
-            <div id="seals-summary" class="seals-summary">0 / 15 UNLOCKED</div>
+            <div id="seals-summary" class="seals-summary">0 / 18 UNLOCKED</div>
           </div>
           <button id="btn-seals-close" class="icon-btn" type="button" aria-label="Close Seals">✕</button>
         </div>

@@ -231,36 +231,6 @@ export const DIFFICULTY_LEVELS = {
     bossArmorReknit: true,
     vetWave: 3,
     vetBaseChance: 0.38
-  },
-  shura: {
-    id: 'shura',
-    kanji: '修羅',
-    label: 'Shura',
-    armored: true,
-    windupMult: 0.76,
-    speedMult: 1.15,
-    recoveryMult: 0.80,
-    cooldownMult: 0.74,
-    aggroAdd: 0.14,
-    blockAdd: 0.10,
-    feintAdd: 0.14,
-    comboAdd: 0.16,
-    damageMult: 1.30,
-    maxHitCap: 58,
-    maxHitGlassCap: 74,
-    killHealMult: 0.40,
-    bindWoundsHeal: 80,
-    parryStaggerMult: 0.64,
-    guardPerfectMult: 0.78,
-    sharpOffset: 0.06,
-    clashRatioAdd: 0.07,
-    interruptWindow: 0.24,
-    bossVitalBonus: 1,
-    bossArmorMinWave: 1,
-    bossArmorHp: 4,
-    bossArmorReknit: true,
-    vetWave: 6,
-    vetBaseChance: 0.28
   }
 };
 
@@ -393,7 +363,8 @@ export class CombatEngine {
     this.cb = callbacks;
     this._duoOverride = null;
     this._diffOverride = null;
-    this.debugArmorAll = false;
+    this._armorOverride = null;
+    this.armorMode = false;
     this.xrMode = false;
     this.xrHeadYaw = Math.PI;
     this.reset();
@@ -404,11 +375,25 @@ export class CombatEngine {
       const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
       const params = new URLSearchParams(search);
       const raw = (params.get('diff') || params.get('difficulty') || '').trim().toLowerCase();
+      if (raw === 'shura') return 'master';
       if (raw && Object.prototype.hasOwnProperty.call(DIFFICULTY_LEVELS, raw)) {
         return raw;
       }
     } catch (_) {}
     return 'normal';
+  }
+
+  _readArmorParam() {
+    try {
+      const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
+      const params = new URLSearchParams(search);
+      const diffRaw = (params.get('diff') || params.get('difficulty') || '').trim().toLowerCase();
+      if (diffRaw === 'shura') return true;
+      const a = params.get('armor') ?? params.get('plate');
+      return a !== null && a !== '0' && a !== 'false';
+    } catch (_) {
+      return false;
+    }
   }
 
   _readDuoParam() {
@@ -449,6 +434,11 @@ export class CombatEngine {
     this.difficulty = id;
   }
 
+  setArmorMode(enabled) {
+    this._armorOverride = Boolean(enabled);
+    this.armorMode = this._armorOverride;
+  }
+
   _diffSpec() {
     return DIFFICULTY_LEVELS[this.difficulty] || DIFFICULTY_LEVELS.normal;
   }
@@ -457,6 +447,7 @@ export class CombatEngine {
     clearTimeout(this._endTimer);
     this.duoMode = this._duoOverride !== null ? this._duoOverride : this._readDuoParam();
     this.difficulty = this._diffOverride !== null ? this._diffOverride : this._readDiffParam();
+    this.armorMode = this._armorOverride !== null ? this._armorOverride : this._readArmorParam();
     this.active = false;
     this.finished = false;
     this.paused = false;
@@ -466,6 +457,9 @@ export class CombatEngine {
     this.breezeEarned = false;
     this.aiuchiEarned = false;
     this.flowSealEarned = false;
+    this.kabutowariEarned = false;
+    this.pinpointEarned = false;
+    this.unmadeEarned = false;
     this.perfectStreak = 0;
     this.bestPerfectStreak = 0;
     this.lastKillElapsed = -99;
@@ -480,7 +474,7 @@ export class CombatEngine {
     this.kills = 0;
     this.wave = 1;
     this.waveDef = getWaveDefinition(1);
-    this.stats = { parries: 0, hits: 0, damageTaken: 0, cardsTaken: 0, usedBindWounds: false };
+    this.stats = { parries: 0, hits: 0, damageTaken: 0, cardsTaken: 0, usedBindWounds: false, surgicalArmorKills: 0 };
 
     this.enemies = [];
     this.enemy = null;
@@ -831,11 +825,11 @@ export class CombatEngine {
       if (Math.random() < vetChance) maxVitals = 2;
     }
     // Luminous ō-yoroi armor:
-    // - Shura mode (or π debugArmorAll): every rival spawns in full 6-piece floating ō-yoroi
-    // - Ronin / Master / Kensei: strictly 1v1 bosses at or above bossArmorMinWave (never in 2v1!)
+    // - Plate modifier (+鎧): every rival on Ronin / Master / Kensei spawns in full 6-piece floating ō-yoroi
+    // - Plate OFF: strictly 1v1 bosses at or above bossArmorMinWave (never in 2v1!)
     const isArmoredSoloBoss = Boolean(bossSpec && !isDuo && spec.bossArmorMinWave && this.wave >= spec.bossArmorMinWave);
     let armor = null;
-    if (spec.armored || this.debugArmorAll || isArmoredSoloBoss) {
+    if (this.armorMode || isArmoredSoloBoss) {
       const plateMaxHp = bossSpec
         ? (spec.bossArmorHp || 4)
         : (maxVitals >= 2 ? 4 : 3);
@@ -863,6 +857,8 @@ export class CombatEngine {
       vitals: maxVitals,
       bossPhase: 1,
       armor,
+      shatteredZones: new Set(),
+      allPlatesStripped: false,
       _armorScreen: null,
       stance: arch.defaultStance,
       state: 'idle',
@@ -2038,10 +2034,19 @@ export class CombatEngine {
       return { dist: bestD, alongT: bestAlong };
     };
 
-    // If all 6 plates are already shattered, any cut reaches flesh!
+    // If all 6 plates are already shattered, any cut reaches flesh — still identify closest zone for Kabutowari tracking!
     const anyIntact = ARMOR_ZONES.some((id) => armor[id] && armor[id].hp > 0);
     if (!anyIntact) {
-      return { breached: true, zoneId: null };
+      let closestId = null;
+      let closestDist = Infinity;
+      for (const id of ARMOR_ZONES) {
+        const ev = evalZone(getPt(id));
+        if (ev.dist < closestDist) {
+          closestDist = ev.dist;
+          closestId = id;
+        }
+      }
+      return { breached: true, zoneId: closestId };
     }
 
     // Physical directional rule: any lateral/diagonal slash MUST strike the leading-side plate FIRST!
@@ -2325,6 +2330,10 @@ export class CombatEngine {
 
         const shattered = plate.hp <= 0;
         if (shattered) {
+          if (e.shatteredZones) e.shatteredZones.add(impact.zoneId);
+          if (!e.allPlatesStripped && ARMOR_ZONES.every((id) => !e.armor[id] || e.armor[id].hp <= 0)) {
+            e.allPlatesStripped = true;
+          }
           e.state = 'stagger';
           e.stateDur = 0.56;
           e.stateTimer = 0.56;
@@ -2469,6 +2478,29 @@ export class CombatEngine {
     this.lastKillElapsed = this.elapsed;
     p.bladeBlood = Math.min(1, p.bladeBlood + 0.55);
 
+    // Plate-mastery Collector Seals (strictly within Waves 1–10)
+    let triggeredPlateSeal = null;
+    if (e.armor && !this.endlessMode && this.wave <= VICTORY_WAVE) {
+      // Kabutowari (兜割 · Helmet Splitter): fell an armored boss through a shattered upper kabuto/sode breach
+      if (e.isBoss && (breachedArmorZone === 'sodeL' || breachedArmorZone === 'sodeR') && !this.kabutowariEarned) {
+        this.kabutowariEarned = true;
+        triggeredPlateSeal = '兜割';
+      }
+      // Pinpoint (一点 · Single Seam): slay 6 armored rivals breaking only 1 plate on each
+      if (e.shatteredZones && e.shatteredZones.size === 1) {
+        this.stats.surgicalArmorKills = (this.stats.surgicalArmorKills || 0) + 1;
+        if (this.stats.surgicalArmorKills >= 6 && !this.pinpointEarned) {
+          this.pinpointEarned = true;
+          triggeredPlateSeal = triggeredPlateSeal || '一点';
+        }
+      }
+      // Unmade (全砕 · Dismantled): shatter all 6 ō-yoroi plates on one rival before felling them
+      if (e.allPlatesStripped && !this.unmadeEarned) {
+        this.unmadeEarned = true;
+        triggeredPlateSeal = triggeredPlateSeal || '全砕';
+      }
+    }
+
     // Track consecutive uncontested kill streak (Flow State at 3+, Flow Collector Seal at 5+)
     let triggeredFlow = false;
     let triggeredFlowSeal = false;
@@ -2523,7 +2555,9 @@ export class CombatEngine {
     if (triggeredFlow || triggeredFlowSeal) {
       this.cb.onFlowState?.(this.perfectStreak);
     }
-    if (triggeredFlowSeal) {
+    if (triggeredPlateSeal) {
+      this.cb.onCallout?.(triggeredPlateSeal, 'gold');
+    } else if (triggeredFlowSeal) {
       this.cb.onCallout?.('無碍', 'gold');
     } else if (triggeredFlow) {
       this.cb.onCallout?.('連斬', 'gold');
@@ -2586,7 +2620,7 @@ export class CombatEngine {
       this.fallenBlades.shift();
     }
 
-    if (!triggeredFlow && !triggeredFlowSeal && !isSwallow && !piercedGuardWithOneCut) {
+    if (!triggeredPlateSeal && !triggeredFlow && !triggeredFlowSeal && !isSwallow && !piercedGuardWithOneCut) {
       this.cb.onCallout?.('斬', 'gold');
     }
 
@@ -2616,6 +2650,7 @@ export class CombatEngine {
           passives: [...(p.build?.passives || [])],
           duoMode: Boolean(this.duoMode),
           difficulty: this.difficulty || 'normal',
+          armorMode: Boolean(this.armorMode),
           damageTaken: this.stats.damageTaken || 0,
           cardsTaken: this.stats.cardsTaken || 0,
           usedBindWounds: Boolean(this.stats.usedBindWounds),
