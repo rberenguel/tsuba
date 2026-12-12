@@ -468,6 +468,7 @@ const combat = new CombatEngine({
     const proj = target?._armorScreen?.[zoneId];
     const fx = (proj && proj.valid) ? proj.x : window.innerWidth * 0.5;
     const fy = (proj && proj.valid) ? proj.y : window.innerHeight * 0.44;
+    debugLastArmorHit = { zoneId, kind, t: performance.now() };
     addClashFlash(fx, fy, isShatter ? 115 : 64, isBoss ? '#ffda7a' : '#8ef2ff');
     vibrate(isShatter ? [28, 16, 34] : 18);
   },
@@ -1348,6 +1349,37 @@ updateSealsMenuCounter();
 
 const btnChangelogToggle = document.getElementById('btn-changelog-toggle');
 const changelogDrawer = document.getElementById('changelog-drawer');
+const btnDebugPi = document.getElementById('btn-debug-pi');
+const debugDrawer = document.getElementById('debug-drawer');
+const chkDebugArmor = document.getElementById('chk-debug-armor');
+const chkDebugZones = document.getElementById('chk-debug-zones');
+let debugShowArmorZones = false;
+let debugLastArmorHit = null;
+
+function syncDebugPiUi() {
+  const anyOn = Boolean(combat.debugArmorAll || debugShowArmorZones);
+  if (btnDebugPi) btnDebugPi.classList.toggle('active', anyOn);
+}
+
+btnDebugPi?.addEventListener('click', () => {
+  if (!debugDrawer) return;
+  debugDrawer.classList.toggle('hidden');
+});
+
+chkDebugArmor?.addEventListener('change', () => {
+  combat.debugArmorAll = Boolean(chkDebugArmor.checked);
+  if (!combat.active) {
+    combat.reset();
+    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  }
+  syncDebugPiUi();
+});
+
+chkDebugZones?.addEventListener('change', () => {
+  debugShowArmorZones = Boolean(chkDebugZones.checked);
+  syncDebugPiUi();
+});
+
 btnChangelogToggle?.addEventListener('click', () => {
   if (!changelogDrawer) return;
   const open = changelogDrawer.classList.toggle('hidden') === false;
@@ -1510,7 +1542,8 @@ function drawFxOverlay(dt, now) {
   );
   shellEl.classList.toggle('desktop-aiming', showDesktopCursor);
 
-  if (!hasTelegraph && !hasKunai && !hasFlankCue && !hasTrail && !hasFlashes && !showDesktopCursor) {
+  const showArmorDebug = Boolean(debugShowArmorZones && combat.active && !combat.finished && !scene.isXRPresenting());
+  if (!hasTelegraph && !hasKunai && !hasFlankCue && !hasTrail && !hasFlashes && !showDesktopCursor && !showArmorDebug) {
     if (fxHasPixels) {
       fxCtx.clearRect(0, 0, w, h);
       fxHasPixels = false;
@@ -1670,6 +1703,47 @@ function drawFxOverlay(dt, now) {
     fxCtx.beginPath();
     fxCtx.arc(f.x, f.y, r, 0, Math.PI * 2);
     fxCtx.fill();
+    fxCtx.restore();
+  }
+
+  // 3b. π Debug overlay: draw the 6 live projected ō-yoroi armor hit zones & last hit label
+  if (showArmorDebug) {
+    const minDim = Math.min(w, h);
+    const labels = { sodeL: 'S-L', sodeR: 'S-R', doL: 'D-L', doR: 'D-R', kusazuriL: 'K-L', kusazuriR: 'K-R' };
+    const enemiesList = Array.isArray(combat.enemies) ? combat.enemies : (combat.enemy ? [combat.enemy] : []);
+    fxCtx.save();
+    fxCtx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    fxCtx.textAlign = 'center';
+    fxCtx.textBaseline = 'middle';
+    for (const en of enemiesList) {
+      if (!en || en.state === 'defeated' || !en.armor || !en._armorScreen) continue;
+      const dist = Math.hypot(en.x - combat.player.x, en.z - combat.player.z);
+      const distScale = Math.max(0.74, Math.min(1.45, 2.25 / Math.max(1.2, dist)));
+      const rad = Math.max(26, minDim * 0.095 * distScale);
+      for (const id of Object.keys(en.armor)) {
+        const pt = en._armorScreen[id];
+        const pl = en.armor[id];
+        if (!pt || !pt.valid || !pl) continue;
+        const recent = debugLastArmorHit && debugLastArmorHit.zoneId === id && (now - debugLastArmorHit.t) < 650;
+        const broken = pl.hp <= 0;
+        const cracked = pl.hp > 0 && pl.hp < pl.maxHp;
+        fxCtx.strokeStyle = recent
+          ? 'rgba(255, 255, 255, 0.95)'
+          : broken
+            ? 'rgba(255, 110, 90, 0.55)'
+            : cracked
+              ? 'rgba(255, 210, 96, 0.85)'
+              : 'rgba(116, 232, 255, 0.52)';
+        fxCtx.lineWidth = recent ? 2.4 : 1.3;
+        fxCtx.setLineDash(broken ? [4, 4] : []);
+        fxCtx.beginPath();
+        fxCtx.arc(pt.x, pt.y, rad * 0.62, 0, Math.PI * 2);
+        fxCtx.stroke();
+        fxCtx.setLineDash([]);
+        fxCtx.fillStyle = fxCtx.strokeStyle;
+        fxCtx.fillText(`${labels[id] || id} ${pl.hp}`, pt.x, pt.y);
+      }
+    }
     fxCtx.restore();
   }
 

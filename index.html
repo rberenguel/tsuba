@@ -195,6 +195,20 @@
             <li><strong>Crisper Combat &amp; Parries:</strong> Fixed horizontal 3D attack direction mirroring, tightened Master/Kensei stagger windows, locked 2v1 focus &amp; progressive Endless scaling</li>
           </ul>
         </div>
+
+        <!-- Subtle π dev/debug drawer (challenge & hitbox diagnostics only — zero cheats) -->
+        <div id="debug-drawer" class="debug-drawer hidden">
+          <div class="debug-title">π · DEBUG</div>
+          <label class="debug-row">
+            <input id="chk-debug-armor" type="checkbox" />
+            <span>Plate on all tiers (鎧)</span>
+          </label>
+          <label class="debug-row">
+            <input id="chk-debug-zones" type="checkbox" />
+            <span>Show 6-zone armor rings (◎)</span>
+          </label>
+        </div>
+        <button id="btn-debug-pi" class="debug-pi-btn" type="button" aria-label="Debug options" title="Debug">π</button>
       </div>
     </div>
 

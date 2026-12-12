@@ -393,6 +393,7 @@ export class CombatEngine {
     this.cb = callbacks;
     this._duoOverride = null;
     this._diffOverride = null;
+    this.debugArmorAll = false;
     this.xrMode = false;
     this.xrHeadYaw = Math.PI;
     this.reset();
@@ -830,11 +831,11 @@ export class CombatEngine {
       if (Math.random() < vetChance) maxVitals = 2;
     }
     // Luminous ō-yoroi armor:
-    // - Shura mode: every rival spawns in full 6-piece floating ō-yoroi (including 2v1)
+    // - Shura mode (or π debugArmorAll): every rival spawns in full 6-piece floating ō-yoroi
     // - Ronin / Master / Kensei: strictly 1v1 bosses at or above bossArmorMinWave (never in 2v1!)
     const isArmoredSoloBoss = Boolean(bossSpec && !isDuo && spec.bossArmorMinWave && this.wave >= spec.bossArmorMinWave);
     let armor = null;
-    if (spec.armored || isArmoredSoloBoss) {
+    if (spec.armored || this.debugArmorAll || isArmoredSoloBoss) {
       const plateMaxHp = bossSpec
         ? (spec.bossArmorHp || 3)
         : (maxVitals >= 2 ? 3 : 2);
