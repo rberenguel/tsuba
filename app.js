@@ -1386,10 +1386,15 @@ btnChangelogToggle?.addEventListener('click', () => {
   btnChangelogToggle.setAttribute('aria-expanded', String(open));
 });
 
-btnMute.addEventListener('click', () => {
+const btnMenuMute = document.getElementById('btn-menu-mute');
+function toggleMute() {
   sound.setMuted(!sound.muted);
-  btnMute.textContent = sound.muted ? '🔇' : '🔊';
-});
+  const icon = sound.muted ? '🔇' : '🔊';
+  if (btnMute) btnMute.textContent = icon;
+  if (btnMenuMute) btnMenuMute.textContent = icon;
+}
+btnMute.addEventListener('click', toggleMute);
+btnMenuMute?.addEventListener('click', toggleMute);
 
 btnFullscreen?.addEventListener('click', toggleDesktopFullscreen);
 
