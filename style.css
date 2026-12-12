@@ -1230,8 +1230,35 @@ html, body {
   grid-template-columns: repeat(2, 1fr);
   gap: 9px;
   overflow-y: auto;
-  padding-right: 2px;
+  overscroll-behavior: contain;
+  padding-right: 6px;
   -webkit-overflow-scrolling: touch;
+}
+
+.seals-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.seals-grid::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+}
+
+.seals-grid::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(234, 185, 98, 0.48), rgba(201, 127, 44, 0.36));
+  border-radius: 999px;
+  border: 1px solid rgba(255, 236, 188, 0.14);
+}
+
+.seals-grid::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(234, 185, 98, 0.78), rgba(201, 127, 44, 0.62));
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .seals-grid {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(234, 185, 98, 0.42) rgba(255, 255, 255, 0.04);
+  }
 }
 
 .seal-tile {
