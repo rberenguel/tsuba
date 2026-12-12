@@ -3081,20 +3081,27 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   root.scale.setScalar(sc);
 
   const plates = {};
-  const makeZone = (id, bx, by, bz, anchorOff, phase, buildFn) => {
+  const makeZone = (id, bx, by, bz, anchorOff, phase, buildFn, anchorOff2 = null) => {
     const mat = createYoroiPlateMaterial(isBoss, seed + phase * 17);
     const group = new THREE.Group();
     group.position.set(bx, by, bz);
     buildFn(group, mat);
-    // Exact world-space visual center anchor for 2D screen hit projection
+    // Exact world-space visual center anchor(s) for 2D screen hit projection (2-point segment for helmet->shoulder!)
     const anchor = new THREE.Object3D();
     anchor.position.set(anchorOff[0], anchorOff[1], anchorOff[2]);
     group.add(anchor);
+    let anchor2 = null;
+    if (anchorOff2) {
+      anchor2 = new THREE.Object3D();
+      anchor2.position.set(anchorOff2[0], anchorOff2[1], anchorOff2[2]);
+      group.add(anchor2);
+    }
     root.add(group);
     plates[id] = {
       id,
       group,
       anchor,
+      anchor2,
       mat,
       baseX: bx,
       baseY: by,
@@ -3109,8 +3116,8 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   // 1 & 2. Upper-Left / Upper-Right: Sculpted Fluted Suji-Kabuto Half + Swept Kuwagata Horn + Curved Ō-Sode Pauldron
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'sodeL' : 'sodeR';
-    // Pivot sits near torso crown/shoulder axis so kabuto + sode hover seamlessly as one sculpted upper-side assembly
-    makeZone(id, 0, 1.56, 0, [side * 0.21, 0.04, 0.12], side < 0 ? 0.3 : 1.9, (g, mat) => {
+    // Dual anchor spans horned Kabuto brow (y=1.64) -> outer Sode shoulder pauldron (y=1.36) so BOTH head & arm cuts hit!
+    makeZone(id, 0, 1.56, 0, [side * 0.16, 0.08, 0.12], side < 0 ? 0.3 : 1.9, (g, mat) => {
       // A) Fluted Suji-kabuto half-dome
       const helm = new THREE.Mesh(createFlutedKabutoHalfGeo(side), mat);
       helm.position.set(0, 0.04, -0.01);
@@ -3204,7 +3211,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
         sodeGroup.add(lame);
       }
       g.add(sodeGroup);
-    });
+    }, [side * 0.29, -0.20, 0.08]);
   }
 
   // 3 & 4. Mid-Left / Mid-Right: Anatomically Contoured Okegawa-Dō Breastplate Halves + Overlapping Waist Lames
@@ -3259,7 +3266,8 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   // 5 & 6. Lower-Left / Lower-Right: Gracefully Flared Curved Kusazuri Waist Tassets (Front-Thigh + Outer-Hip Skirts)
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'kusazuriL' : 'kusazuriR';
-    makeZone(id, 0, 0.85, 0, [side * 0.20, -0.07, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
+    // Anchor sits at upper-hip tasset (y=0.88) so low skirt cuts stay cleanly above mobile footwork pad
+    makeZone(id, 0, 0.85, 0, [side * 0.20, 0.03, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
       // Two distinct curved tasset aprons per side (front-thigh + outer-hip) with 4 overlapping flaring lames each
       const aprons = [
         { th0: side * 0.07, th1: side * 0.68 },
@@ -5058,11 +5066,19 @@ export class DuelScene {
           pl.anchor.getWorldPosition(this._tmpProj);
           this._tmpProj.project(this.camera);
           const valid = this._tmpProj.z > -1 && this._tmpProj.z < 1;
-          en._armorScreen[id] = {
-            x: (this._tmpProj.x * 0.5 + 0.5) * vw,
-            y: (-this._tmpProj.y * 0.5 + 0.5) * vh,
-            valid
-          };
+          const x = (this._tmpProj.x * 0.5 + 0.5) * vw;
+          const y = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+          let x2 = x;
+          let y2 = y;
+          if (pl.anchor2) {
+            pl.anchor2.getWorldPosition(this._tmpProj);
+            this._tmpProj.project(this.camera);
+            if (this._tmpProj.z > -1 && this._tmpProj.z < 1) {
+              x2 = (this._tmpProj.x * 0.5 + 0.5) * vw;
+              y2 = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+            }
+          }
+          en._armorScreen[id] = { x, y, x2, y2, valid };
         }
       }
     }

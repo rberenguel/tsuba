@@ -625,13 +625,13 @@ html, body {
   transition: width 0.25s ease-out;
 }
 
-/* Subtle Footwork Pad (Lower 22%) */
+/* Subtle Footwork Pad (Lower 20%) */
 #footwork-zone {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 22%;
+  height: 20%;
   z-index: 8;
   pointer-events: none;
   background: linear-gradient(to top, rgba(8, 10, 16, 0.62) 0%, rgba(8, 10, 16, 0.18) 70%, transparent 100%);

@@ -1897,26 +1897,31 @@ export class CombatEngine {
       norm = d / (minDim * distScale);
     }
 
-    // In Shura armored mode, also allow cuts/thrusts directly across the horned kabuto, sode shoulders & kusazuri skirt!
+    // In Shura / armored boss mode, also allow cuts/thrusts directly across the horned kabuto, sode shoulders & kusazuri skirt!
     if (target?.armor && target._armorScreen) {
       let bestArmorDist = Infinity;
       for (const id of ARMOR_ZONES) {
         const pt = target._armorScreen[id];
         if (!pt || !pt.valid) continue;
+        const hasSeg = typeof pt.x2 === 'number' && typeof pt.y2 === 'number' && (Math.abs(pt.x2 - pt.x) > 1 || Math.abs(pt.y2 - pt.y) > 1);
         let d;
         if (segs && segs.length > 0) {
           d = Infinity;
           for (const s of segs) {
-            const sd = pointToSegmentDist(pt.x, pt.y, s[0], s[1], s[2], s[3]);
+            const sd = hasSeg
+              ? segmentToSegmentDist(s[0], s[1], s[2], s[3], pt.x, pt.y, pt.x2, pt.y2)
+              : pointToSegmentDist(pt.x, pt.y, s[0], s[1], s[2], s[3]);
             if (sd < d) d = sd;
           }
         } else {
-          d = Math.hypot((geom.x ?? cx) - pt.x, (geom.y ?? cy) - pt.y);
+          d = hasSeg
+            ? pointToSegmentDist(geom.x ?? cx, geom.y ?? cy, pt.x, pt.y, pt.x2, pt.y2)
+            : Math.hypot((geom.x ?? cx) - pt.x, (geom.y ?? cy) - pt.y);
         }
         if (d < bestArmorDist) bestArmorDist = d;
       }
-      const armorNorm = bestArmorDist / (minDim * distScale);
-      // Direct hit on any of the 6 floating plates (head/shoulder/chest/skirt) always registers cleanly as vital!
+      // Scale by viewport height h (matches Three.js vertical FOV!) so portrait mobile hitboxes match desktop!
+      const armorNorm = bestArmorDist / (h * distScale);
       if (armorNorm <= 0.135) {
         return { zone: 'vital', norm: Math.min(norm, armorNorm) };
       }
@@ -1962,52 +1967,72 @@ export class CombatEngine {
     };
     const getPt = (id) => (proj && proj[id] && proj[id].valid) ? proj[id] : fallbackPos[id];
 
-    const zoneRadius = Math.max(26, minDim * 0.095 * distScale);
+    // Scale zone radius by viewport height h (matching Three.js vertical FOV) so portrait mobile has zero dead gaps!
+    const zoneRadius = Math.max(36, h * 0.095 * distScale);
     const segs = isThrust ? null : this._getSlashSegments(geom, minDim);
-    const evalPoint = (px, py) => {
+    const evalZone = (pt) => {
       if (!geom) return { dist: 0, alongT: 0 };
+      const hasSeg = typeof pt.x2 === 'number' && typeof pt.y2 === 'number' && (Math.abs(pt.x2 - pt.x) > 1 || Math.abs(pt.y2 - pt.y) > 1);
       if (segs && segs.length > 0) {
         let bestD = Infinity;
         let bestAlong = 0.5;
         const n = segs.length;
+        const mx = hasSeg ? (pt.x + pt.x2) * 0.5 : pt.x;
+        const my = hasSeg ? (pt.y + pt.y2) * 0.5 : pt.y;
         for (let i = 0; i < n; i++) {
           const [x0, y0, x1, y1] = segs[i];
-          const vx = x1 - x0;
-          const vy = y1 - y0;
-          const lenSq = vx * vx + vy * vy;
-          const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((px - x0) * vx + (py - y0) * vy) / lenSq));
-          const d = Math.hypot(px - (x0 + t * vx), py - (y0 + t * vy));
+          const d = hasSeg
+            ? segmentToSegmentDist(x0, y0, x1, y1, pt.x, pt.y, pt.x2, pt.y2)
+            : pointToSegmentDist(pt.x, pt.y, x0, y0, x1, y1);
           if (d < bestD) {
             bestD = d;
+            const vx = x1 - x0;
+            const vy = y1 - y0;
+            const lenSq = vx * vx + vy * vy;
+            const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
             bestAlong = (i + t) / n;
           }
         }
         return { dist: bestD, alongT: bestAlong };
       }
-      return { dist: Math.hypot((geom.x ?? rawCx) - px, (geom.y ?? rawCy) - py), alongT: 0 };
+      const d = hasSeg
+        ? pointToSegmentDist(geom.x ?? rawCx, geom.y ?? rawCy, pt.x, pt.y, pt.x2, pt.y2)
+        : Math.hypot((geom.x ?? rawCx) - pt.x, (geom.y ?? rawCy) - pt.y);
+      return { dist: d, alongT: 0 };
     };
 
     const evalBand = (ptA, ptB) => {
+      // Check both primary anchors (e.g. kabuto L-R) and secondary anchors (e.g. shoulder L-R) for full tier span!
+      const pairs = [[ptA.x, ptA.y, ptB.x, ptB.y]];
+      if (typeof ptA.x2 === 'number' && typeof ptB.x2 === 'number' &&
+          (Math.abs(ptA.x2 - ptA.x) > 1 || Math.abs(ptA.y2 - ptA.y) > 1)) {
+        pairs.push([ptA.x2, ptA.y2, ptB.x2, ptB.y2]);
+      }
       if (!segs || segs.length === 0) {
-        const d = pointToSegmentDist(geom?.x ?? rawCx, geom?.y ?? rawCy, ptA.x, ptA.y, ptB.x, ptB.y);
-        return { dist: d, alongT: 0 };
+        let bestD = Infinity;
+        for (const [ax, ay, bx, by] of pairs) {
+          const d = pointToSegmentDist(geom?.x ?? rawCx, geom?.y ?? rawCy, ax, ay, bx, by);
+          if (d < bestD) bestD = d;
+        }
+        return { dist: bestD, alongT: 0 };
       }
       let bestD = Infinity;
       let bestAlong = 0.5;
       const n = segs.length;
-      for (let i = 0; i < n; i++) {
-        const [x0, y0, x1, y1] = segs[i];
-        const d = segmentToSegmentDist(x0, y0, x1, y1, ptA.x, ptA.y, ptB.x, ptB.y);
-        if (d < bestD) {
-          bestD = d;
-          // Approximate contact progress along this segment using tier midpoint projection
-          const mx = (ptA.x + ptB.x) * 0.5;
-          const my = (ptA.y + ptB.y) * 0.5;
-          const vx = x1 - x0;
-          const vy = y1 - y0;
-          const lenSq = vx * vx + vy * vy;
-          const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
-          bestAlong = (i + t) / n;
+      for (const [ax, ay, bx, by] of pairs) {
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5;
+        for (let i = 0; i < n; i++) {
+          const [x0, y0, x1, y1] = segs[i];
+          const d = segmentToSegmentDist(x0, y0, x1, y1, ax, ay, bx, by);
+          if (d < bestD) {
+            bestD = d;
+            const vx = x1 - x0;
+            const vy = y1 - y0;
+            const lenSq = vx * vx + vy * vy;
+            const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
+            bestAlong = (i + t) / n;
+          }
         }
       }
       return { dist: bestD, alongT: bestAlong };
@@ -2035,7 +2060,7 @@ export class CombatEngine {
         const entryId = `${tier}${entrySide}`;
         const entryPt = entrySide === 'R' ? ptR : ptL;
         const evBand = evalBand(ptL, ptR);
-        const evEntry = evalPoint(entryPt.x, entryPt.y);
+        const evEntry = evalZone(entryPt);
         const bandNorm = evBand.dist / zoneRadius;
         const entryNorm = evEntry.dist / zoneRadius;
         const alongT = Math.min(evBand.alongT, evEntry.alongT);
@@ -2070,7 +2095,7 @@ export class CombatEngine {
       const plate = armor[id];
       if (!plate) continue;
       const pt = getPt(id);
-      const ev = evalPoint(pt.x, pt.y);
+      const ev = evalZone(pt);
       const norm = ev.dist / zoneRadius;
 
       if (plate.hp <= 0) {

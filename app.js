@@ -1711,9 +1711,8 @@ function drawFxOverlay(dt, now) {
     fxCtx.restore();
   }
 
-  // 3b. π Debug overlay: draw the 6 live projected ō-yoroi armor hit zones & last hit label
+  // 3b. π Debug overlay: draw the 6 live projected ō-yoroi armor hit zones (height-scaled, with helmet->shoulder capsule!)
   if (showArmorDebug) {
-    const minDim = Math.min(w, h);
     const labels = { sodeL: 'S-L', sodeR: 'S-R', doL: 'D-L', doR: 'D-R', kusazuriL: 'K-L', kusazuriR: 'K-R' };
     const enemiesList = Array.isArray(combat.enemies) ? combat.enemies : (combat.enemy ? [combat.enemy] : []);
     fxCtx.save();
@@ -1724,7 +1723,7 @@ function drawFxOverlay(dt, now) {
       if (!en || en.state === 'defeated' || !en.armor || !en._armorScreen) continue;
       const dist = Math.hypot(en.x - combat.player.x, en.z - combat.player.z);
       const distScale = Math.max(0.74, Math.min(1.45, 2.25 / Math.max(1.2, dist)));
-      const rad = Math.max(26, minDim * 0.095 * distScale);
+      const rad = Math.max(36, h * 0.095 * distScale);
       for (const id of Object.keys(en.armor)) {
         const pt = en._armorScreen[id];
         const pl = en.armor[id];
@@ -1741,12 +1740,29 @@ function drawFxOverlay(dt, now) {
               : 'rgba(116, 232, 255, 0.52)';
         fxCtx.lineWidth = recent ? 2.4 : 1.3;
         fxCtx.setLineDash(broken ? [4, 4] : []);
-        fxCtx.beginPath();
-        fxCtx.arc(pt.x, pt.y, rad * 0.62, 0, Math.PI * 2);
-        fxCtx.stroke();
+        const hasSeg = typeof pt.x2 === 'number' && typeof pt.y2 === 'number' && (Math.abs(pt.x2 - pt.x) > 2 || Math.abs(pt.y2 - pt.y) > 2);
+        const rDraw = rad * 0.55;
+        if (hasSeg) {
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, rDraw * 0.72, 0, Math.PI * 2);
+          fxCtx.stroke();
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x2, pt.y2, rDraw * 0.72, 0, Math.PI * 2);
+          fxCtx.stroke();
+          fxCtx.beginPath();
+          fxCtx.moveTo(pt.x, pt.y);
+          fxCtx.lineTo(pt.x2, pt.y2);
+          fxCtx.stroke();
+        } else {
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, rDraw, 0, Math.PI * 2);
+          fxCtx.stroke();
+        }
         fxCtx.setLineDash([]);
         fxCtx.fillStyle = fxCtx.strokeStyle;
-        fxCtx.fillText(`${labels[id] || id} ${pl.hp}`, pt.x, pt.y);
+        const lx = hasSeg ? (pt.x + pt.x2) * 0.5 : pt.x;
+        const ly = hasSeg ? (pt.y + pt.y2) * 0.5 : pt.y;
+        fxCtx.fillText(`${labels[id] || id} ${pl.hp}`, lx, ly);
       }
     }
     fxCtx.restore();

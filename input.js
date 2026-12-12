@@ -59,7 +59,7 @@ export class DuelInput {
 
   _isFootZone(clientY, pointerType) {
     if (pointerType === 'mouse') return false;
-    return clientY >= window.innerHeight * 0.76;
+    return clientY >= window.innerHeight * 0.80;
   }
 
   _bindEvents() {
