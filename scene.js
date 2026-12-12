@@ -2671,26 +2671,17 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       uBaseColor: { value: baseCol },
       uGlowColor: { value: glowCol },
       uDamage: { value: 0 },     // 0 = intact, 0.5 = hairline crack, 1.0 = critical glowing fracture
-      uHitFlash: { value: 0 }    // brief white-hot impact flash
+      uHitFlash: { value: 0 },   // brief white-hot impact flash
+      uFade: { value: 1.0 }      // smooth vanish fade after armor clatters to the gravel on kill
     },
     vertexShader: `
-      uniform float uTime;
-      uniform float uSeed;
-      uniform float uDamage;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
       varying float vWorldY;
       void main() {
         vLocalPos = position;
-        vec3 pos = position;
-        // Living fracture strain: cracked plates subtly breathe & shudder outward along fault seams!
-        if (uDamage > 0.04) {
-          float phase = position.y * 28.0 + position.x * 22.0 + uSeed * 3.1;
-          float tremor = sin(uTime * 21.0 + phase) * 0.0022 + sin(uTime * 7.4 - phase * 0.6) * 0.0030;
-          pos += normal * (tremor + 0.0025) * uDamage;
-        }
-        vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldY = worldPos.y;
         vNormalW = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - worldPos.xyz);
@@ -2704,6 +2695,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       uniform vec3 uGlowColor;
       uniform float uDamage;
       uniform float uHitFlash;
+      uniform float uFade;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
@@ -2836,8 +2828,9 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
           col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.90);
         }
 
-        float alpha = clamp(0.82 + fresnel * 0.16 + uDamage * 0.10 + uHitFlash * 0.18, 0.0, 0.98);
-        gl_FragColor = vec4(col, alpha);
+        float alpha = clamp(0.82 + fresnel * 0.16 + uDamage * 0.10 + uHitFlash * 0.18, 0.0, 0.98) * uFade;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col * (0.35 + 0.65 * uFade), alpha);
       }
     `
   });
@@ -3461,6 +3454,7 @@ export class DuelScene {
 
     this.slicedRemains = [];
     this.armorShards = [];
+    this.fallenArmor = [];
     this._frameCount = 0;
     this._tmpPBase = new THREE.Vector3();
     this._tmpPTip = new THREE.Vector3();
@@ -4204,6 +4198,11 @@ export class DuelScene {
       disposeObject3D(sh.group);
     }
     this.armorShards = [];
+    for (const fa of this.fallenArmor) {
+      this.scene.remove(fa.group);
+      disposeObject3D(fa.group);
+    }
+    this.fallenArmor = [];
 
     this.playerRibbon.clear();
     this.clearBlood();
@@ -4312,6 +4311,47 @@ export class DuelScene {
     // Even soft smoke puffs are sliced razor-straight along your exact cut line as if solid.
     const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || null;
     const cached = (enemyId != null && this._enemySmokeCache?.get(enemyId)) || null;
+
+    // On kill, detach all remaining intact/cracked ō-yoroi plates so they fall, clatter onto the gravel & vanish!
+    if (rig?.yoroi?.plates) {
+      rig.root.updateMatrixWorld(true);
+      const cutPushX = -Math.sin(yaw);
+      const cutPushZ = -Math.cos(yaw);
+      for (const id of Object.keys(rig.yoroi.plates)) {
+        const pl = rig.yoroi.plates[id];
+        if (!pl || !pl.group || !pl.group.visible) continue;
+        // Preserve exact world transform when detaching from the dying rig
+        this.scene.attach(pl.group);
+        pl.anchor.getWorldPosition(this._tmpTrans);
+        let outX = this._tmpTrans.x - worldX;
+        let outZ = this._tmpTrans.z - worldZ;
+        const outLen = Math.hypot(outX, outZ);
+        if (outLen > 0.02) {
+          outX /= outLen;
+          outZ /= outLen;
+        } else {
+          const randA = Math.random() * Math.PI * 2;
+          outX = Math.cos(randA);
+          outZ = Math.sin(randA);
+        }
+        const pushSpd = 0.55 + Math.random() * 0.75;
+        const floorY = id.startsWith('sode') ? 0.16 : id.startsWith('do') ? 0.14 : 0.11;
+        this.fallenArmor.push({
+          group: pl.group,
+          mat: pl.mat,
+          vx: outX * pushSpd + cutPushX * 0.45 + (Math.random() - 0.5) * 0.35,
+          vy: 0.25 + Math.random() * 0.45,
+          vz: outZ * pushSpd + cutPushZ * 0.45 + (Math.random() - 0.5) * 0.35,
+          rx: (Math.random() - 0.5) * 4.2,
+          ry: (Math.random() - 0.5) * 3.4,
+          rz: (Math.random() - 0.5) * 4.2,
+          floorY,
+          bounces: 0,
+          age: 0,
+          maxAge: 1.65 + Math.random() * 0.25
+        });
+      }
+    }
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
     const camFwd = new THREE.Vector3();
@@ -5061,6 +5101,7 @@ export class DuelScene {
     this._syncProjectiles(state);
     this._updateSlicedRemains(dt);
     this._updateArmorShards(dt);
+    this._updateFallenArmor(dt);
 
     // Project real 3D floating ō-yoroi plate centers to 2D screen coordinates for exact left/right armor targeting
     if (!inXR) {
@@ -5794,13 +5835,11 @@ export class DuelScene {
         pl.curDamage += (targetDmg - pl.curDamage) * Math.min(1, dt * 12);
         pl.hitFlash = Math.max(0, pl.hitFlash - dt * 4.2);
 
-        // Ethereal independent levitation bob + agitated unseated tremor/tilt when cracked!
+        // Smooth ethereal levitation bob (rock-steady with zero wobble even when cracked!)
         const bob = Math.sin(this.time * 2.8 + phaseOff + pl.phase) * 0.018;
         const driftX = Math.cos(this.time * 1.9 + phaseOff + pl.phase) * 0.008;
-        const quakeX = pl.curDamage > 0.25 ? Math.sin(this.time * 34 + pl.phase * 5) * 0.008 * pl.curDamage : 0;
-        const quakeY = pl.curDamage > 0.25 ? Math.cos(this.time * 29 + pl.phase * 3) * 0.006 * pl.curDamage : 0;
-        pl.group.position.set(pl.baseX + driftX + quakeX, pl.baseY + bob + quakeY, pl.baseZ);
-        pl.group.rotation.z = pl.curDamage > 0.25 ? Math.sin(this.time * 18 + pl.phase * 7) * 0.032 * pl.curDamage : 0;
+        pl.group.position.set(pl.baseX + driftX, pl.baseY + bob, pl.baseZ);
+        pl.group.rotation.z = 0;
 
         pl.mat.uniforms.uTime.value = this.time + phaseOff;
         pl.mat.uniforms.uDamage.value = pl.curDamage;
@@ -5982,6 +6021,64 @@ export class DuelScene {
     }
   }
 
+  _updateFallenArmor(dt) {
+    if (!this.fallenArmor || this.fallenArmor.length === 0) return;
+    for (let i = this.fallenArmor.length - 1; i >= 0; i--) {
+      const f = this.fallenArmor[i];
+      f.age += dt;
+      if (f.age >= f.maxAge) {
+        this.scene.remove(f.group);
+        disposeObject3D(f.group);
+        this.fallenArmor.splice(i, 1);
+        continue;
+      }
+
+      // Physical drop, gravel clatter bounce, then settle
+      if (f.bounces < 2 || f.group.position.y > f.floorY + 0.005 || Math.abs(f.vy) > 0.05) {
+        f.vy -= 10.4 * dt;
+        const airDrag = Math.pow(0.45, dt);
+        f.vx *= airDrag;
+        f.vz *= airDrag;
+        f.group.position.x += f.vx * dt;
+        f.group.position.y += f.vy * dt;
+        f.group.position.z += f.vz * dt;
+        f.group.rotation.x += f.rx * dt;
+        f.group.rotation.y += f.ry * dt;
+        f.group.rotation.z += f.rz * dt;
+
+        if (f.group.position.y <= f.floorY) {
+          f.group.position.y = f.floorY;
+          f.bounces += 1;
+          if (Math.abs(f.vy) > 0.55 && f.bounces <= 2) {
+            f.vy = Math.abs(f.vy) * 0.24;
+            f.vx *= 0.52;
+            f.vz *= 0.52;
+            f.rx *= 0.38;
+            f.ry *= 0.38;
+            f.rz *= 0.38;
+          } else {
+            f.vy = 0;
+            f.vx *= 0.25;
+            f.vz *= 0.25;
+            f.rx = 0;
+            f.ry = 0;
+            f.rz = 0;
+          }
+        }
+      }
+
+      // Hold solid through the drop & clatter (~0.85s), then smoothly vanish into night air
+      const fadeStart = f.maxAge * 0.50;
+      const fade = f.age <= fadeStart
+        ? 1.0
+        : Math.max(0, 1 - (f.age - fadeStart) / Math.max(0.1, f.maxAge - fadeStart));
+      if (f.mat?.uniforms) {
+        f.mat.uniforms.uTime.value = this.time;
+        f.mat.uniforms.uFade.value = fade * fade;
+      }
+    }
+  }
+
   getClashPoint(state) {
     // Midpoint in front of camera between player and rival
     const dir = new THREE.Vector3();
@@ -6022,12 +6119,17 @@ export class DuelScene {
 
   resetReplayStage(clip) {
     this._clearEnemyRigs();
-    // Clear previous sliced remains
+    // Clear previous sliced remains & fallen armor
     for (const s of this.slicedRemains) {
       this.scene.remove(s.root);
       disposeObject3D(s.root);
     }
     this.slicedRemains = [];
+    for (const fa of this.fallenArmor) {
+      this.scene.remove(fa.group);
+      disposeObject3D(fa.group);
+    }
+    this.fallenArmor = [];
 
     // Reset fallen blades so they plant chronologically during the highlight
     if (this.fallenGroup) {
@@ -6357,6 +6459,7 @@ export class DuelScene {
     this._syncLineVisuals(state);
     this._updateSlicedRemains(simDt);
     this._updateArmorShards(simDt);
+    this._updateFallenArmor(simDt);
 
     // Update 3D sparks, arterial blood spray & enemy ribbons in slow-mo-synced time
     if (!this._tmpBufSize) this._tmpBufSize = new THREE.Vector2();
