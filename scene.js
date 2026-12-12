@@ -1233,15 +1233,99 @@ function createBloodMistMaterial() {
   });
 }
 
+function createSpiritMistMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uViewportH: { value: 900.0 },
+      uTime: { value: 0.0 }
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aAge;
+      attribute float aSeed;
+      attribute vec3 aColor;
+      uniform float uViewportH;
+      varying float vAge;
+      varying float vSeed;
+      varying vec3 vColor;
+
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+
+        float dist = max(0.35, -mvPos.z);
+        vAge = aAge;
+        vSeed = aSeed;
+        vColor = aColor;
+
+        float px = aSize * projectionMatrix[1][1] * uViewportH * 0.5 / dist;
+        gl_PointSize = clamp(px, 4.0, 180.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying float vAge;
+      varying float vSeed;
+      varying vec3 vColor;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        vec2 p = gl_PointCoord * 2.0 - 1.0;
+        float rot = vSeed * 6.2831 + vAge * (vSeed > 0.5 ? 1.8 : -1.8);
+        float c = cos(rot), s = sin(rot);
+        vec2 rp = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+
+        float r = length(rp);
+        if (r > 1.0) discard;
+
+        // Curling, noise-eroded spirit-vapor tendrils (never uniform round dots!)
+        vec2 np = rp * 2.6 + vec2(vSeed * 13.7 + uTime * 0.45, vSeed * 7.1 - uTime * 0.85);
+        float n = vnoise(np) * 0.60 + vnoise(np * 2.35 + 4.1) * 0.40;
+
+        float radial = pow(max(0.0, 1.0 - r), 2.3);
+        float wisp = radial * smoothstep(0.30, 0.90, n + radial * 0.25);
+
+        float env = smoothstep(0.0, 0.16, vAge) * pow(max(0.0, 1.0 - vAge), 1.85);
+        float alpha = wisp * env * 0.56;
+        if (alpha < 0.008) discard;
+
+        vec3 col = mix(vColor, vec3(1.0, 0.99, 0.96), wisp * 0.45);
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `
+  });
+}
+
 class SparkSystem {
-  constructor(scene, maxSparks = 520, maxDrops = 1100, maxMist = 90) {
+  constructor(scene, maxSparks = 520, maxDrops = 1100, maxMist = 90, maxSpiritMist = 110) {
     this.maxSparks = maxSparks;
     this.maxDrops = maxDrops;
     this.maxMist = maxMist;
+    this.maxSpiritMist = maxSpiritMist;
     this.sparks = [];
     this.bloodDrops = [];
     this.bloodMist = [];
     this.bloodJets = [];
+    this.spiritMist = [];
     this._time = 0;
 
     // 1. Velocity-stretched steel spark streaks (razor-thin glowing trails, zero boxy squares!)
@@ -1304,6 +1388,19 @@ class SparkSystem {
     this.bloodDropPoints.frustumCulled = false;
     this.bloodDropPoints.renderOrder = 3;
     scene.add(this.bloodDropPoints);
+
+    // 5. World-space curling spirit-light vapor wisps leaking from cracked ō-yoroi plates (trails real movement & night wind!)
+    this.spiritMistGeo = new THREE.BufferGeometry();
+    this.spiritMistGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(maxSpiritMist * 3), 3));
+    this.spiritMistGeo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(maxSpiritMist * 3), 3));
+    this.spiritMistGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(maxSpiritMist), 1));
+    this.spiritMistGeo.setAttribute('aAge', new THREE.BufferAttribute(new Float32Array(maxSpiritMist), 1));
+    this.spiritMistGeo.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(maxSpiritMist), 1));
+    this.spiritMistMat = createSpiritMistMaterial();
+    this.spiritMistPoints = new THREE.Points(this.spiritMistGeo, this.spiritMistMat);
+    this.spiritMistPoints.frustumCulled = false;
+    this.spiritMistPoints.renderOrder = 4;
+    scene.add(this.spiritMistPoints);
   }
 
   _pushBloodDrop(x, y, z, vx, vy, vz, size, maxLife) {
@@ -1466,27 +1563,61 @@ class SparkSystem {
     }
   }
 
-  // Emit a single live crackling ember spitting out of a fractured armor seam
-  emitCrackEmber(origin, isBoss = false) {
+  // Emit a single live crackling ember spitting out of a fractured armor seam (inherits real world motion!)
+  emitCrackEmber(origin, isBoss = false, velX = 0, velZ = 0) {
     if (this.sparks.length >= this.maxSparks) this.sparks.shift();
     const ang = Math.random() * Math.PI * 2;
-    const spd = 0.9 + Math.random() * 2.2;
+    const spd = 0.8 + Math.random() * 2.1;
     const hot = Math.random();
-    const useFire = hot < 0.58;
+    const useFire = hot < 0.62;
     const r = useFire ? 1.0 : (isBoss ? 1.0 : 0.62);
     const g = useFire ? (0.72 + hot * 0.28) : (isBoss ? 0.84 : 0.94);
     const b = useFire ? (0.24 + hot * 0.62) : (isBoss ? 0.42 : 1.0);
-    const maxLife = 0.20 + Math.random() * 0.28;
+    const maxLife = 0.18 + Math.random() * 0.28;
     this.sparks.push({
       x: origin.x + (Math.random() - 0.5) * 0.14,
       y: origin.y + (Math.random() - 0.5) * 0.14,
       z: origin.z + (Math.random() - 0.5) * 0.10,
-      vx: Math.cos(ang) * spd,
-      vy: 0.7 + Math.random() * 1.9,
-      vz: Math.sin(ang) * spd,
+      vx: velX * 0.45 + Math.cos(ang) * spd,
+      vy: 0.45 + Math.random() * 1.7,
+      vz: velZ * 0.45 + Math.sin(ang) * spd,
       r, g, b,
       life: maxLife,
       maxLife
+    });
+  }
+
+  // Emit a world-space curling spirit-vapor wisp off a cracked armor fissure (trails movement & catches courtyard breeze!)
+  emitSpiritWisp(origin, velX = 0, velZ = 0, isBoss = false, intensity = 0.7) {
+    if (this.spiritMist.length >= this.maxSpiritMist) this.spiritMist.shift();
+    const ang = Math.random() * Math.PI * 2;
+    const puff = 0.12 + Math.random() * 0.34;
+    const hot = Math.random();
+    let r, g, b;
+    if (isBoss) {
+      r = 1.0;
+      g = 0.72 + hot * 0.24;
+      b = 0.28 + hot * 0.42;
+    } else {
+      r = 0.42 + hot * 0.48;
+      g = 0.86 + hot * 0.14;
+      b = 1.0;
+    }
+    this.spiritMist.push({
+      x: origin.x + (Math.random() - 0.5) * 0.15,
+      y: origin.y + (Math.random() - 0.5) * 0.14,
+      z: origin.z + (Math.random() - 0.5) * 0.12,
+      // Inherit only part of the fighter's momentum so air drag leaves a natural trailing wake behind movement!
+      vx: velX * 0.26 + Math.cos(ang) * puff,
+      vy: 0.06 + Math.random() * 0.36 * (0.65 + intensity * 0.45),
+      vz: velZ * 0.26 + Math.sin(ang) * puff,
+      r, g, b,
+      startSize: 0.065 + Math.random() * 0.055,
+      endSize: 0.20 + Math.random() * 0.16 * (0.75 + intensity * 0.35),
+      age: 0,
+      maxLife: 0.45 + Math.random() * 0.58,
+      seed: Math.random(),
+      buoyancy: 0.16 + Math.random() * 0.34
     });
   }
 
@@ -1495,6 +1626,8 @@ class SparkSystem {
     this.bloodDropMat.uniforms.uViewportH.value = viewportH;
     this.bloodMistMat.uniforms.uViewportH.value = viewportH;
     this.bloodMistMat.uniforms.uTime.value = this._time;
+    this.spiritMistMat.uniforms.uViewportH.value = viewportH;
+    this.spiritMistMat.uniforms.uTime.value = this._time;
 
     // 1. Update steel sparks (streaks + tiny round heads, subtle stone bounce!)
     const linePos = this.lineGeo.attributes.position.array;
@@ -1647,6 +1780,65 @@ class SparkSystem {
     this.bloodMistGeo.attributes.aSize.needsUpdate = true;
     this.bloodMistGeo.attributes.aAge.needsUpdate = true;
     this.bloodMistGeo.attributes.aSeed.needsUpdate = true;
+
+    // 3b. Update world-space curling spirit-light vapor wisps (air drag + night breeze + erratic curl!)
+    const smPos = this.spiritMistGeo.attributes.position.array;
+    const smCol = this.spiritMistGeo.attributes.aColor.array;
+    const smSize = this.spiritMistGeo.attributes.aSize.array;
+    const smAge = this.spiritMistGeo.attributes.aAge.array;
+    const smSeed = this.spiritMistGeo.attributes.aSeed.array;
+    const smDrag = Math.pow(0.14, dt);
+    const windX = Math.sin(this._time * 0.42) * 0.42 + Math.cos(this._time * 1.05) * 0.18;
+    const windZ = Math.cos(this._time * 0.34) * 0.34 + Math.sin(this._time * 0.88) * 0.16;
+
+    for (let i = this.spiritMist.length - 1; i >= 0; i--) {
+      const m = this.spiritMist[i];
+      m.age += dt;
+      if (m.age >= m.maxLife) {
+        this.spiritMist.splice(i, 1);
+        continue;
+      }
+      const curlA = this._time * 2.4 + m.seed * 19.3;
+      const swirlX = Math.cos(curlA) * 0.32;
+      const swirlZ = Math.sin(curlA * 0.87) * 0.32;
+      m.vx = m.vx * smDrag + (windX + swirlX) * (1 - smDrag);
+      m.vz = m.vz * smDrag + (windZ + swirlZ) * (1 - smDrag);
+      m.vy = m.vy * Math.pow(0.45, dt) + m.buoyancy * dt;
+      m.x += m.vx * dt;
+      m.y = Math.max(0.12, m.y + m.vy * dt);
+      m.z += m.vz * dt;
+    }
+
+    for (let i = 0; i < this.maxSpiritMist; i++) {
+      const idx = i * 3;
+      if (i < this.spiritMist.length) {
+        const m = this.spiritMist[i];
+        const frac = Math.min(1, m.age / m.maxLife);
+        const expand = 1 - Math.pow(1 - frac, 2.0);
+        smPos[idx] = m.x;
+        smPos[idx + 1] = m.y;
+        smPos[idx + 2] = m.z;
+        smCol[idx] = m.r;
+        smCol[idx + 1] = m.g;
+        smCol[idx + 2] = m.b;
+        smSize[i] = m.startSize + (m.endSize - m.startSize) * expand;
+        smAge[i] = frac;
+        smSeed[i] = m.seed;
+      } else {
+        smPos[idx + 1] = -100;
+        smSize[i] = 0;
+        smAge[i] = 1;
+      }
+    }
+    this.spiritMistPoints.visible = this.spiritMist.length > 0;
+    if (this.spiritMistPoints.visible || this._hadSpiritMist) {
+      this.spiritMistGeo.attributes.position.needsUpdate = true;
+      this.spiritMistGeo.attributes.aColor.needsUpdate = true;
+      this.spiritMistGeo.attributes.aSize.needsUpdate = true;
+      this.spiritMistGeo.attributes.aAge.needsUpdate = true;
+      this.spiritMistGeo.attributes.aSeed.needsUpdate = true;
+      this._hadSpiritMist = this.spiritMist.length > 0;
+    }
 
     // 4. Update high-density wet blood droplets (size-dependent drag + gravel splash-back!)
     const dropPos = this.bloodDropGeo.attributes.position.array;
@@ -3099,34 +3291,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     });
   }
 
-  // Continuous leaking spirit-light mist emitter for cracked plates (boils upward off fractured armor!)
-  const mistCount = 54;
-  const mistPos = new Float32Array(mistCount * 3);
-  const mistCol = new Float32Array(mistCount * 3);
-  for (let i = 0; i < mistCount; i++) mistPos[i * 3 + 1] = -99;
-  const mistGeo = new THREE.BufferGeometry();
-  mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
-  mistGeo.setAttribute('color', new THREE.BufferAttribute(mistCol, 3));
-  const mistMat = new THREE.PointsMaterial({
-    size: 0.125,
-    map: getSparkDotTexture(),
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.82,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const mistPoints = new THREE.Points(mistGeo, mistMat);
-  mistPoints.frustumCulled = false;
-  mistPoints.renderOrder = 3;
-  root.add(mistPoints);
-
-  const crackWisps = [];
-  for (let i = 0; i < mistCount; i++) {
-    crackWisps.push({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.5, r: 0.6, g: 0.94, b: 1.0 });
-  }
-
-  return { root, plates, isBoss, mistGeo, mistPoints, crackWisps, mistAcc: 0, sparkAcc: 0 };
+  return { root, plates, isBoss, mistAcc: 0, sparkAcc: 0 };
 }
 
 export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false, seed = 1, armored = false) {
@@ -5618,81 +5783,37 @@ export class DuelScene {
         }
       }
 
-      // Live leaking spirit-light mist & stray crackling sparks boiling continuously off every cracked plate!
+      // Organic world-space leaking spirit-vapor & stray sparks that trail real fighter movement & night wind!
       const y = rig.yoroi;
-      if (y.crackWisps && y.mistGeo) {
-        let anyActive = false;
-        if (crackedPlates.length > 0 && dt > 0) {
-          y.mistAcc += dt * (28 + crackedPlates.length * 16);
-          while (y.mistAcc >= 1) {
+      if (crackedPlates.length > 0 && dt > 0) {
+        const moveSpeed = Math.hypot(e.vx || 0, e.vz || 0);
+        // Erratic breathing/gusting modulation so standing still exhales soft irregular tendrils,
+        // while lunging, strafing, or staggering shakes loose a trailing ribbon of luminous vapor!
+        const gust = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(this.time * 3.7 + phaseOff * 2.1 + Math.sin(this.time * 1.3) * 1.4), 2.0);
+        const motionBoost = 1.0 + Math.min(2.6, moveSpeed * 0.75) + (e.state === 'strike' || e.state === 'stagger' ? 1.1 : 0);
+        const wispRate = (7.5 + crackedPlates.length * 4.2) * gust * motionBoost;
+        y.mistAcc += dt * wispRate;
+        if (y.mistAcc >= 1) {
+          rig.root.updateMatrixWorld(true);
+          let emitted = 0;
+          while (y.mistAcc >= 1 && emitted < 4) {
             y.mistAcc -= 1;
+            emitted++;
             const pick = crackedPlates[Math.floor(Math.random() * crackedPlates.length)];
-            const slot = y.crackWisps.find((w) => w.life <= 0);
-            if (slot) {
-              const ap = pick.pl.anchor.position;
-              const gp = pick.pl.group.position;
-              slot.x = gp.x + ap.x + (Math.random() - 0.5) * 0.16;
-              slot.y = gp.y + ap.y + (Math.random() - 0.5) * 0.14;
-              slot.z = gp.z + ap.z + (Math.random() - 0.5) * 0.09;
-              slot.vx = (Math.random() - 0.5) * 0.26;
-              slot.vy = 0.45 + Math.random() * 0.72 * (0.7 + pick.dmg * 0.6);
-              slot.vz = 0.12 + (Math.random() - 0.3) * 0.26;
-              slot.maxLife = 0.34 + Math.random() * 0.38;
-              slot.life = slot.maxLife;
-              const hot = Math.random();
-              if (y.isBoss) {
-                slot.r = 1.0;
-                slot.g = 0.78 + hot * 0.22;
-                slot.b = 0.34 + hot * 0.56;
-              } else {
-                slot.r = 0.48 + hot * 0.52;
-                slot.g = 0.88 + hot * 0.12;
-                slot.b = 1.0;
-              }
-            }
-          }
-
-          // Spitting stray hot sparks out of cracked armor fissures!
-          y.sparkAcc += dt * (7.5 + crackedPlates.length * 5.5);
-          if (y.sparkAcc >= 1) {
-            y.sparkAcc = 0;
-            const pick = crackedPlates[Math.floor(Math.random() * crackedPlates.length)];
-            rig.root.updateMatrixWorld(true);
             pick.pl.anchor.getWorldPosition(this._tmpTrans);
-            this.sparks.emitCrackEmber(this._tmpTrans, y.isBoss);
+            this.sparks.emitSpiritWisp(this._tmpTrans, e.vx || 0, e.vz || 0, y.isBoss, pick.dmg);
           }
+          if (y.mistAcc > 2) y.mistAcc = 0;
         }
 
-        const mPos = y.mistGeo.attributes.position.array;
-        const mCol = y.mistGeo.attributes.color.array;
-        for (let i = 0; i < y.crackWisps.length; i++) {
-          const w = y.crackWisps[i];
-          const idx = i * 3;
-          if (w.life > 0) {
-            anyActive = true;
-            w.life -= dt;
-            w.x += (w.vx + Math.sin(this.time * 7.0 + i) * 0.14) * dt;
-            w.y += w.vy * dt;
-            w.z += w.vz * dt;
-            const u = Math.max(0, w.life / w.maxLife);
-            const env = Math.sin(u * Math.PI) * u;
-            mPos[idx] = w.x;
-            mPos[idx + 1] = w.y;
-            mPos[idx + 2] = w.z;
-            mCol[idx] = w.r * env * 1.15;
-            mCol[idx + 1] = w.g * env * 1.15;
-            mCol[idx + 2] = w.b * env * 1.15;
-          } else {
-            mPos[idx + 1] = -99;
-            mCol[idx] = 0;
-            mCol[idx + 1] = 0;
-            mCol[idx + 2] = 0;
-          }
-        }
-        y.mistPoints.visible = anyActive;
-        if (anyActive) {
-          y.mistGeo.attributes.position.needsUpdate = true;
-          y.mistGeo.attributes.color.needsUpdate = true;
+        // Sporadic stray hot sparks spitting out of cracked armor fissures (also trail movement!)
+        y.sparkAcc += dt * (4.5 + crackedPlates.length * 3.5) * (0.5 + 0.5 * gust) * Math.min(2.0, motionBoost);
+        if (y.sparkAcc >= 1) {
+          y.sparkAcc = 0;
+          const pick = crackedPlates[Math.floor(Math.random() * crackedPlates.length)];
+          rig.root.updateMatrixWorld(true);
+          pick.pl.anchor.getWorldPosition(this._tmpTrans);
+          this.sparks.emitCrackEmber(this._tmpTrans, y.isBoss, e.vx || 0, e.vz || 0);
         }
       }
     }
@@ -5723,6 +5844,11 @@ export class DuelScene {
     const isShatter = kind === 'shatter';
     // Massive fiery molten swordfight spark shower (3x–5x denser & wider than normal blade parries!)
     this.sparks.burst(origin, isShatter ? 265 : 155, isShatter ? 'armor_shatter' : 'armor_crack');
+    // Release a world-space puff of curling spirit-vapor that drifts away in the courtyard breeze
+    const wispBurst = isShatter ? 14 : 6;
+    for (let w = 0; w < wispBurst; w++) {
+      this.sparks.emitSpiritWisp(origin, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.2, isBoss, isShatter ? 1.0 : 0.75);
+    }
 
     // Spawn tumbling luminous obsidian & spirit-light shards exploding outward from the struck plate!
     const count = isShatter ? 26 : 9;
