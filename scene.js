@@ -1234,7 +1234,7 @@ function createBloodMistMaterial() {
 }
 
 class SparkSystem {
-  constructor(scene, maxSparks = 140, maxDrops = 1100, maxMist = 90) {
+  constructor(scene, maxSparks = 520, maxDrops = 1100, maxMist = 90) {
     this.maxSparks = maxSparks;
     this.maxDrops = maxDrops;
     this.maxMist = maxMist;
@@ -1403,22 +1403,37 @@ class SparkSystem {
     }
 
     // Fine molten metal sparks (velocity-stretched streaks + tiny round hot embers)
-    const sparkCount = Math.min(56, Math.max(14, Math.round(count * 1.25)));
+    const isArmorCrack = type === 'armor_crack';
+    const isArmorShatter = type === 'armor_shatter';
+    const isArmorShower = isArmorCrack || isArmorShatter;
+    const sparkCount = isArmorShatter
+      ? Math.min(280, Math.max(180, count))
+      : isArmorCrack
+        ? Math.min(180, Math.max(120, count))
+        : Math.min(56, Math.max(14, Math.round(count * 1.25)));
+
     for (let i = 0; i < sparkCount; i++) {
       if (this.sparks.length >= this.maxSparks) this.sparks.shift();
-      const speed = (type === 'parry' ? 5.6 : 3.4) * (0.38 + Math.random() * 0.92);
+      const baseSpd = isArmorShatter ? 7.6 : isArmorCrack ? 6.4 : (type === 'parry' ? 5.6 : 3.4);
+      const speed = baseSpd * (0.34 + Math.random() * (isArmorShower ? 1.08 : 0.92));
       const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.25) * Math.PI * 0.88;
+      const phi = (Math.random() - (isArmorShower ? 0.30 : 0.25)) * Math.PI * 0.92;
       const vx = Math.cos(theta) * Math.cos(phi) * speed;
-      const vy = Math.sin(phi) * speed + (type === 'parry' ? 1.9 : 1.0);
+      const vy = Math.sin(phi) * speed + (isArmorShatter ? 2.6 : isArmorCrack ? 2.2 : type === 'parry' ? 1.9 : 1.0);
       const vz = Math.sin(theta) * Math.cos(phi) * speed;
 
       let r = 1.0, g = 0.86, b = 0.44;
-      if (type === 'parry') {
+      if (type === 'parry' || isArmorShower) {
+        // Same incandescent molten steel-on-steel sparks as swordfights (white-hot -> blazing gold -> molten amber)
         const hot = Math.random();
-        r = 1.0;
-        g = 0.74 + hot * 0.26;
-        b = 0.30 + hot * 0.66;
+        if (isArmorShower && hot > 0.86) {
+          // Occasional blinding white-hot flash spark
+          r = 1.0; g = 0.96; b = 0.88;
+        } else {
+          r = 1.0;
+          g = 0.68 + hot * 0.32;
+          b = 0.20 + hot * 0.72;
+        }
       } else if (type === 'armor_cyan') {
         const hot = Math.random();
         r = 0.56 + hot * 0.44;
@@ -1433,17 +1448,46 @@ class SparkSystem {
         r = 1.0; g = 0.64; b = 0.24;
       }
 
-      const maxLife = 0.22 + Math.random() * 0.30;
+      const maxLife = isArmorShatter
+        ? (0.40 + Math.random() * 0.52)
+        : isArmorCrack
+          ? (0.32 + Math.random() * 0.44)
+          : (0.22 + Math.random() * 0.30);
+      const spread = isArmorShower ? 0.16 : 0.06;
       this.sparks.push({
-        x: origin.x + (Math.random() - 0.5) * 0.06,
-        y: origin.y + (Math.random() - 0.5) * 0.06,
-        z: origin.z + (Math.random() - 0.5) * 0.06,
+        x: origin.x + (Math.random() - 0.5) * spread,
+        y: origin.y + (Math.random() - 0.5) * spread,
+        z: origin.z + (Math.random() - 0.5) * spread,
         vx, vy, vz,
         r, g, b,
         life: maxLife,
         maxLife
       });
     }
+  }
+
+  // Emit a single live crackling ember spitting out of a fractured Shardplate seam
+  emitCrackEmber(origin, isBoss = false) {
+    if (this.sparks.length >= this.maxSparks) this.sparks.shift();
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 0.9 + Math.random() * 2.2;
+    const hot = Math.random();
+    const useFire = hot < 0.58;
+    const r = useFire ? 1.0 : (isBoss ? 1.0 : 0.62);
+    const g = useFire ? (0.72 + hot * 0.28) : (isBoss ? 0.84 : 0.94);
+    const b = useFire ? (0.24 + hot * 0.62) : (isBoss ? 0.42 : 1.0);
+    const maxLife = 0.20 + Math.random() * 0.28;
+    this.sparks.push({
+      x: origin.x + (Math.random() - 0.5) * 0.14,
+      y: origin.y + (Math.random() - 0.5) * 0.14,
+      z: origin.z + (Math.random() - 0.5) * 0.10,
+      vx: Math.cos(ang) * spd,
+      vy: 0.7 + Math.random() * 1.9,
+      vz: Math.sin(ang) * spd,
+      r, g, b,
+      life: maxLife,
+      maxLife
+    });
   }
 
   update(dt, viewportH = 900) {
@@ -2425,12 +2469,22 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       uHitFlash: { value: 0 }    // brief white-hot impact flash
     },
     vertexShader: `
+      uniform float uTime;
+      uniform float uSeed;
+      uniform float uDamage;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
       void main() {
         vLocalPos = position;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec3 pos = position;
+        // Living fracture strain: cracked plates subtly breathe & shudder outward along fault seams!
+        if (uDamage > 0.04) {
+          float phase = position.y * 28.0 + position.x * 22.0 + uSeed * 3.1;
+          float tremor = sin(uTime * 21.0 + phase) * 0.0022 + sin(uTime * 7.4 - phase * 0.6) * 0.0030;
+          pos += normal * (tremor + 0.0025) * uDamage;
+        }
+        vec4 worldPos = modelMatrix * vec4(pos, 1.0);
         vNormalW = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - worldPos.xyz);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -2447,26 +2501,40 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
 
-      float hash3(vec3 p) {
-        return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
-      }
-      float vnoise3(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
-        vec3 u = f * f * (3.0 - 2.0 * f);
-        float n000 = hash3(i + vec3(0,0,0));
-        float n100 = hash3(i + vec3(1,0,0));
-        float n010 = hash3(i + vec3(0,1,0));
-        float n110 = hash3(i + vec3(1,1,0));
-        float n001 = hash3(i + vec3(0,0,1));
-        float n101 = hash3(i + vec3(1,0,1));
-        float n011 = hash3(i + vec3(0,1,1));
-        float n111 = hash3(i + vec3(1,1,1));
-        return mix(
-          mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-          mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-          u.z
+      vec3 hash33(vec3 p) {
+        p = vec3(
+          dot(p, vec3(127.1, 311.7, 74.7)),
+          dot(p, vec3(269.5, 183.3, 246.1)),
+          dot(p, vec3(113.5, 271.9, 124.6))
         );
+        return fract(sin(p) * 43758.5453123);
+      }
+
+      // 3D Voronoi cell-edge distance -> crisp jagged crystalline Shardplate fracture seams!
+      vec2 voronoiCrack(vec3 p) {
+        vec3 n = floor(p);
+        vec3 f = fract(p);
+        float d1 = 8.0;
+        float d2 = 8.0;
+        float cellId = 0.0;
+        for (int z = -1; z <= 1; z++) {
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec3 g = vec3(float(x), float(y), float(z));
+              vec3 o = hash33(n + g);
+              vec3 r = g + o - f;
+              float d = dot(r, r);
+              if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                cellId = o.x;
+              } else if (d < d2) {
+                d2 = d;
+              }
+            }
+          }
+        }
+        return vec2(sqrt(d2) - sqrt(d1), cellId);
       }
 
       void main() {
@@ -2488,28 +2556,45 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
         col += mix(uGlowColor, vec3(0.95, 0.98, 1.0), 0.55) * spec * 0.55;
         col += uGlowColor * (0.14 + fresnel * 1.25) * pulse;
 
-        // Procedural glowing Shardplate fracture web when damaged (leaking spirit light!)
+        // ALIVE Shardplate fracture network: jagged Voronoi clefts, physical alpha fissures & surging light currents!
         if (uDamage > 0.04) {
-          vec3 p = vLocalPos * 16.0 + vec3(uSeed, uSeed * 1.3, -uSeed * 0.7);
-          float c1 = abs(vnoise3(p) - 0.5);
-          float c2 = abs(vnoise3(p * 2.25 + 4.3) - 0.5);
-          float w1 = mix(0.024, 0.085, uDamage);
-          float w2 = mix(0.016, 0.064, uDamage);
-          float crackA = 1.0 - smoothstep(0.0, w1, c1);
-          float crackB = (1.0 - smoothstep(0.0, w2, c2)) * smoothstep(0.32, 0.9, uDamage);
-          float crack = max(crackA, crackB * 0.85);
-          float crackPulse = 0.82 + 0.28 * sin(uTime * 9.5 + uSeed);
-          vec3 coreWhite = mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.74);
-          col += coreWhite * crack * (1.30 + uDamage * 1.60) * crackPulse;
-          col += uGlowColor * fresnel * uDamage * 0.70 * crackPulse;
+          vec3 p = vLocalPos * 12.5 + vec3(uSeed, uSeed * 1.37, -uSeed * 0.83);
+          vec2 v1 = voronoiCrack(p);
+          vec2 v2 = voronoiCrack(p * 2.15 + 3.7);
+          float edge1 = v1.x;
+          float edge2 = v2.x;
+
+          // Physical cleft split: widest fractured fissures actually open dark-smoke gaps through the plate!
+          float cleftW = mix(0.010, 0.044, uDamage);
+          if (uDamage > 0.38 && edge1 < cleftW) {
+            discard;
+          }
+
+          // Flowing electric Stormlight surge racing along fracture veins + unstable surge flicker
+          float flowWave = 0.55 + 0.45 * sin(uTime * 11.0 - vLocalPos.y * 34.0 + v1.y * 12.0);
+          float flicker = 0.84 + 0.16 * sin(uTime * 27.0 + uSeed * 4.0) + 0.18 * pow(max(0.0, sin(uTime * 6.5 + v1.y * 18.0)), 6.0);
+
+          float core1 = 1.0 - smoothstep(cleftW, cleftW + mix(0.032, 0.072, uDamage), edge1);
+          float halo1 = 1.0 - smoothstep(cleftW, cleftW + mix(0.11, 0.22, uDamage), edge1);
+          float sub2  = (1.0 - smoothstep(0.0, mix(0.025, 0.065, uDamage), edge2)) * smoothstep(0.28, 0.85, uDamage);
+
+          // Slightly shift individual fractured cell faces so pieces feel physically split & unseated!
+          col *= 0.84 + 0.30 * v1.y;
+
+          vec3 whiteHot = vec3(1.0, 0.99, 0.95);
+          vec3 warmSurge = mix(uGlowColor, vec3(1.0, 0.86, 0.48), 0.35 * flowWave);
+          col += warmSurge * halo1 * (0.85 + uDamage * 1.15) * flicker;
+          col += whiteHot * max(core1, sub2 * 0.85) * (1.75 + uDamage * 1.85) * (0.75 + 0.55 * flowWave) * flicker;
+          // Unstable fractured outer rim surges brightly as Stormlight leaks out
+          col += uGlowColor * fresnel * uDamage * 0.95 * flicker;
         }
 
         // Sharp incandescent impact flash
         if (uHitFlash > 0.01) {
-          col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.86);
+          col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.90);
         }
 
-        float alpha = clamp(0.80 + fresnel * 0.18 + uDamage * 0.08 + uHitFlash * 0.18, 0.0, 0.97);
+        float alpha = clamp(0.82 + fresnel * 0.16 + uDamage * 0.10 + uHitFlash * 0.18, 0.0, 0.98);
         gl_FragColor = vec4(col, alpha);
       }
     `
@@ -2964,7 +3049,34 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     });
   }
 
-  return { root, plates, isBoss };
+  // Continuous leaking Stormlight mist emitter for cracked plates (boils upward off fractured armor!)
+  const mistCount = 54;
+  const mistPos = new Float32Array(mistCount * 3);
+  const mistCol = new Float32Array(mistCount * 3);
+  for (let i = 0; i < mistCount; i++) mistPos[i * 3 + 1] = -99;
+  const mistGeo = new THREE.BufferGeometry();
+  mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
+  mistGeo.setAttribute('color', new THREE.BufferAttribute(mistCol, 3));
+  const mistMat = new THREE.PointsMaterial({
+    size: 0.125,
+    map: getSparkDotTexture(),
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.82,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const mistPoints = new THREE.Points(mistGeo, mistMat);
+  mistPoints.frustumCulled = false;
+  mistPoints.renderOrder = 3;
+  root.add(mistPoints);
+
+  const crackWisps = [];
+  for (let i = 0; i < mistCount; i++) {
+    crackWisps.push({ x: 0, y: -99, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.5, r: 0.6, g: 0.94, b: 1.0 });
+  }
+
+  return { root, plates, isBoss, mistGeo, mistPoints, crackWisps, mistAcc: 0, sparkAcc: 0 };
 }
 
 export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false, seed = 1, armored = false) {
@@ -5412,6 +5524,7 @@ export class DuelScene {
       rig.yoroi.root.rotation.y = tYaw * 0.52;
       rig.yoroi.root.position.z = lean * 0.55;
 
+      const crackedPlates = [];
       for (const id of Object.keys(rig.yoroi.plates)) {
         const pl = rig.yoroi.plates[id];
         const st = e.armor[id];
@@ -5433,15 +5546,99 @@ export class DuelScene {
         pl.curDamage += (targetDmg - pl.curDamage) * Math.min(1, dt * 12);
         pl.hitFlash = Math.max(0, pl.hitFlash - dt * 4.2);
 
-        // Ethereal independent levitation bob + subtle fracture tremor when critically cracked
+        // Ethereal independent levitation bob + agitated unseated tremor/tilt when cracked!
         const bob = Math.sin(this.time * 2.8 + phaseOff + pl.phase) * 0.018;
         const driftX = Math.cos(this.time * 1.9 + phaseOff + pl.phase) * 0.008;
-        const quake = pl.curDamage > 0.4 ? Math.sin(this.time * 28 + pl.phase * 5) * 0.005 * pl.curDamage : 0;
-        pl.group.position.set(pl.baseX + driftX + quake, pl.baseY + bob, pl.baseZ);
+        const quakeX = pl.curDamage > 0.25 ? Math.sin(this.time * 34 + pl.phase * 5) * 0.008 * pl.curDamage : 0;
+        const quakeY = pl.curDamage > 0.25 ? Math.cos(this.time * 29 + pl.phase * 3) * 0.006 * pl.curDamage : 0;
+        pl.group.position.set(pl.baseX + driftX + quakeX, pl.baseY + bob + quakeY, pl.baseZ);
+        pl.group.rotation.z = pl.curDamage > 0.25 ? Math.sin(this.time * 18 + pl.phase * 7) * 0.032 * pl.curDamage : 0;
 
         pl.mat.uniforms.uTime.value = this.time + phaseOff;
         pl.mat.uniforms.uDamage.value = pl.curDamage;
         pl.mat.uniforms.uHitFlash.value = pl.hitFlash;
+
+        if (hp < maxHp) {
+          crackedPlates.push({ pl, dmg: Math.max(0.45, pl.curDamage) });
+        }
+      }
+
+      // Live leaking Stormlight mist & stray crackling sparks boiling continuously off every cracked plate!
+      const y = rig.yoroi;
+      if (y.crackWisps && y.mistGeo) {
+        let anyActive = false;
+        if (crackedPlates.length > 0 && dt > 0) {
+          y.mistAcc += dt * (28 + crackedPlates.length * 16);
+          while (y.mistAcc >= 1) {
+            y.mistAcc -= 1;
+            const pick = crackedPlates[Math.floor(Math.random() * crackedPlates.length)];
+            const slot = y.crackWisps.find((w) => w.life <= 0);
+            if (slot) {
+              const ap = pick.pl.anchor.position;
+              const gp = pick.pl.group.position;
+              slot.x = gp.x + ap.x + (Math.random() - 0.5) * 0.16;
+              slot.y = gp.y + ap.y + (Math.random() - 0.5) * 0.14;
+              slot.z = gp.z + ap.z + (Math.random() - 0.5) * 0.09;
+              slot.vx = (Math.random() - 0.5) * 0.26;
+              slot.vy = 0.45 + Math.random() * 0.72 * (0.7 + pick.dmg * 0.6);
+              slot.vz = 0.12 + (Math.random() - 0.3) * 0.26;
+              slot.maxLife = 0.34 + Math.random() * 0.38;
+              slot.life = slot.maxLife;
+              const hot = Math.random();
+              if (y.isBoss) {
+                slot.r = 1.0;
+                slot.g = 0.78 + hot * 0.22;
+                slot.b = 0.34 + hot * 0.56;
+              } else {
+                slot.r = 0.48 + hot * 0.52;
+                slot.g = 0.88 + hot * 0.12;
+                slot.b = 1.0;
+              }
+            }
+          }
+
+          // Spitting stray hot sparks out of cracked armor fissures!
+          y.sparkAcc += dt * (7.5 + crackedPlates.length * 5.5);
+          if (y.sparkAcc >= 1) {
+            y.sparkAcc = 0;
+            const pick = crackedPlates[Math.floor(Math.random() * crackedPlates.length)];
+            rig.root.updateMatrixWorld(true);
+            pick.pl.anchor.getWorldPosition(this._tmpTrans);
+            this.sparks.emitCrackEmber(this._tmpTrans, y.isBoss);
+          }
+        }
+
+        const mPos = y.mistGeo.attributes.position.array;
+        const mCol = y.mistGeo.attributes.color.array;
+        for (let i = 0; i < y.crackWisps.length; i++) {
+          const w = y.crackWisps[i];
+          const idx = i * 3;
+          if (w.life > 0) {
+            anyActive = true;
+            w.life -= dt;
+            w.x += (w.vx + Math.sin(this.time * 7.0 + i) * 0.14) * dt;
+            w.y += w.vy * dt;
+            w.z += w.vz * dt;
+            const u = Math.max(0, w.life / w.maxLife);
+            const env = Math.sin(u * Math.PI) * u;
+            mPos[idx] = w.x;
+            mPos[idx + 1] = w.y;
+            mPos[idx + 2] = w.z;
+            mCol[idx] = w.r * env * 1.15;
+            mCol[idx + 1] = w.g * env * 1.15;
+            mCol[idx + 2] = w.b * env * 1.15;
+          } else {
+            mPos[idx + 1] = -99;
+            mCol[idx] = 0;
+            mCol[idx + 1] = 0;
+            mCol[idx + 2] = 0;
+          }
+        }
+        y.mistPoints.visible = anyActive;
+        if (anyActive) {
+          y.mistGeo.attributes.position.needsUpdate = true;
+          y.mistGeo.attributes.color.needsUpdate = true;
+        }
       }
     }
 
@@ -5469,8 +5666,8 @@ export class DuelScene {
     }
 
     const isShatter = kind === 'shatter';
-    const sparkType = isBoss ? 'armor_gold' : 'armor_cyan';
-    this.sparks.burst(origin, isShatter ? 46 : 22, sparkType);
+    // Massive fiery molten swordfight spark shower (3x–5x denser & wider than normal blade parries!)
+    this.sparks.burst(origin, isShatter ? 265 : 155, isShatter ? 'armor_shatter' : 'armor_crack');
 
     // Spawn tumbling luminous obsidian & spirit-light shards exploding outward from the struck plate!
     const count = isShatter ? 26 : 9;
