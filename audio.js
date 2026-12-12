@@ -192,7 +192,7 @@ export class SoundEngine {
       if (quality === 'perfect') {
         this._playBuffer(buf, { gain: 0.85, rate: 1.02 + Math.random() * 0.12 });
       } else if (quality === 'heavy') {
-        this._playBuffer(buf, { gain: 0.92, rate: 0.82 + Math.random() * 0.10 });
+        this._playBuffer(buf, { gain: 0.90, rate: 0.92 + Math.random() * 0.10 });
       } else {
         this._playBuffer(buf, { gain: 0.54, rate: 1.10 + Math.random() * 0.14 });
       }
@@ -250,42 +250,35 @@ export class SoundEngine {
           : (this._pick(this.samples.armorHits) || this._pick(this.samples.clangs)));
 
     if (isShatter) {
-      // 1. Heavy steel-on-armor breaking blow
+      // 1. Crisp steel-on-armor breaking blow
       if (armorBuf) {
-        this._playBuffer(armorBuf, { gain: 0.86, rate: 0.86 + Math.random() * 0.08 });
+        this._playBuffer(armorBuf, { gain: 0.82, rate: 0.96 + Math.random() * 0.08 });
       }
-      // 2. Massive crystal/glass shatter explosion right behind the impact transient
+      // 2. Tempered steel edge ring so shatter hits feel distinctly metallic rather than boomy
+      const steelPing = this._pick(this.samples.clangs);
+      if (steelPing) {
+        this._playBuffer(steelPing, { gain: 0.32, rate: 1.06 + Math.random() * 0.12 });
+      }
+      // 3. Massive crystal/glass shatter explosion right behind the impact transient
       const shatterBuf = this._pick(this.samples.glassShatters) || this._pick(this.samples.glassCracks);
       if (shatterBuf) {
-        this._playBuffer(shatterBuf, { gain: 0.92, rate: 0.94 + Math.random() * 0.12, delay: 0.014 });
+        this._playBuffer(shatterBuf, { gain: 0.92, rate: 0.96 + Math.random() * 0.12, delay: 0.012 });
       }
-      // 3. Subtle secondary crisp shard-crack accent
+      // 4. Subtle secondary crisp shard-crack accent
       const crackAccent = this._pick(this.samples.glassCracks);
       if (crackAccent) {
-        this._playBuffer(crackAccent, { gain: 0.34, rate: 1.10 + Math.random() * 0.16, delay: 0.045 });
+        this._playBuffer(crackAccent, { gain: 0.34, rate: 1.12 + Math.random() * 0.16, delay: 0.042 });
       }
-      // 4. Low tactile sub-thump to give the plate dismissal visceral weight
-      const sub = this.ctx.createOscillator();
-      sub.type = 'sine';
-      sub.frequency.setValueAtTime(108, t);
-      sub.frequency.exponentialRampToValueAtTime(36, t + 0.22);
-      const sg = this.ctx.createGain();
-      sg.gain.setValueAtTime(0.22, t);
-      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      sub.connect(sg);
-      sg.connect(this._outNode());
-      sub.start(t);
-      sub.stop(t + 0.26);
       return;
     }
 
-    // Plate Crack: heavy steel-on-armor strike + crisp fracturing glass crack right behind it
+    // Plate Crack: crisp steel-on-armor strike + fracturing glass crack right behind it
     if (armorBuf) {
-      this._playBuffer(armorBuf, { gain: 0.78, rate: 0.96 + Math.random() * 0.12 });
+      this._playBuffer(armorBuf, { gain: 0.76, rate: 1.02 + Math.random() * 0.12 });
     }
     const crackBuf = this._pick(this.samples.glassCracks);
     if (crackBuf) {
-      this._playBuffer(crackBuf, { gain: 0.56, rate: 1.04 + Math.random() * 0.16, delay: 0.018 });
+      this._playBuffer(crackBuf, { gain: 0.56, rate: 1.06 + Math.random() * 0.16, delay: 0.016 });
     }
   }
 

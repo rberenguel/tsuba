@@ -1966,30 +1966,48 @@ export class CombatEngine {
     // Scale zone radius by viewport height h (matching Three.js vertical FOV) so portrait mobile has zero dead gaps!
     const zoneRadius = Math.max(36, h * 0.095 * distScale);
     const segs = isThrust ? null : this._getSlashSegments(geom, minDim);
+    const segCum = [];
+    let totalSegLen = 0;
+    if (segs && segs.length > 0) {
+      for (let i = 0; i < segs.length; i++) {
+        const [x0, y0, x1, y1] = segs[i];
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        segCum.push({ start: totalSegLen, len });
+        totalSegLen += len;
+      }
+    }
+    const invTotalLen = totalSegLen > 1e-3 ? 1 / totalSegLen : 0;
+
     const evalZone = (pt) => {
       if (!geom) return { dist: 0, alongT: 0 };
       const hasSeg = typeof pt.x2 === 'number' && typeof pt.y2 === 'number' && (Math.abs(pt.x2 - pt.x) > 1 || Math.abs(pt.y2 - pt.y) > 1);
       if (segs && segs.length > 0) {
         let bestD = Infinity;
         let bestAlong = 0.5;
+        let firstHitAlong = Infinity;
         const n = segs.length;
         const mx = hasSeg ? (pt.x + pt.x2) * 0.5 : pt.x;
         const my = hasSeg ? (pt.y + pt.y2) * 0.5 : pt.y;
+        const hitThresh = zoneRadius * 0.96;
         for (let i = 0; i < n; i++) {
           const [x0, y0, x1, y1] = segs[i];
           const d = hasSeg
             ? segmentToSegmentDist(x0, y0, x1, y1, pt.x, pt.y, pt.x2, pt.y2)
             : pointToSegmentDist(pt.x, pt.y, x0, y0, x1, y1);
+          const vx = x1 - x0;
+          const vy = y1 - y0;
+          const lenSq = vx * vx + vy * vy;
+          const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
+          const along = invTotalLen > 0 ? (segCum[i].start + t * segCum[i].len) * invTotalLen : (i + t) / n;
+          if (d <= hitThresh && along < firstHitAlong) {
+            firstHitAlong = along;
+          }
           if (d < bestD) {
             bestD = d;
-            const vx = x1 - x0;
-            const vy = y1 - y0;
-            const lenSq = vx * vx + vy * vy;
-            const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
-            bestAlong = (i + t) / n;
+            bestAlong = along;
           }
         }
-        return { dist: bestD, alongT: bestAlong };
+        return { dist: bestD, alongT: firstHitAlong < Infinity ? firstHitAlong : bestAlong };
       }
       const d = hasSeg
         ? pointToSegmentDist(geom.x ?? rawCx, geom.y ?? rawCy, pt.x, pt.y, pt.x2, pt.y2)
@@ -2014,24 +2032,30 @@ export class CombatEngine {
       }
       let bestD = Infinity;
       let bestAlong = 0.5;
+      let firstHitAlong = Infinity;
       const n = segs.length;
+      const hitThresh = zoneRadius * 0.96;
       for (const [ax, ay, bx, by] of pairs) {
         const mx = (ax + bx) * 0.5;
         const my = (ay + by) * 0.5;
         for (let i = 0; i < n; i++) {
           const [x0, y0, x1, y1] = segs[i];
           const d = segmentToSegmentDist(x0, y0, x1, y1, ax, ay, bx, by);
+          const vx = x1 - x0;
+          const vy = y1 - y0;
+          const lenSq = vx * vx + vy * vy;
+          const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
+          const along = invTotalLen > 0 ? (segCum[i].start + t * segCum[i].len) * invTotalLen : (i + t) / n;
+          if (d <= hitThresh && along < firstHitAlong) {
+            firstHitAlong = along;
+          }
           if (d < bestD) {
             bestD = d;
-            const vx = x1 - x0;
-            const vy = y1 - y0;
-            const lenSq = vx * vx + vy * vy;
-            const t = lenSq < 1e-4 ? 0 : Math.max(0, Math.min(1, ((mx - x0) * vx + (my - y0) * vy) / lenSq));
-            bestAlong = (i + t) / n;
+            bestAlong = along;
           }
         }
       }
-      return { dist: bestD, alongT: bestAlong };
+      return { dist: bestD, alongT: firstHitAlong < Infinity ? firstHitAlong : bestAlong };
     };
 
     // If all 6 plates are already shattered, any cut reaches flesh — still identify closest zone for Kabutowari tracking!
@@ -2049,12 +2073,15 @@ export class CombatEngine {
       return { breached: true, zoneId: closestId };
     }
 
-    // Physical directional rule: any lateral/diagonal slash MUST strike the leading-side plate FIRST!
-    // Right->Left (cos < -0.25) enters screen-Right plates (*R) first; Left->Right (cos > 0.25) enters screen-Left (*L) first.
+    // Physical first-contact rule for ALL directional slashes (horizontal, diagonal, AND vertical up/down!):
+    // - Lateral/diagonal (|cos| > 0.25): strictly enters leading side (*R on R->L, *L on L->R).
+    // - Pure vertical (|cos| <= 0.25): enters whichever L/R column the blade travels along.
+    // - Across vertical tiers (kusazuri / do / sode): ALWAYS resolves the FIRST tier entered along true arc-length,
+    //   so a down-to-up slash through intact skirt/chest can never skip past them to kill an exposed head!
     const slashAng = typeof geom?.angle === 'number' ? geom.angle : (this.player?.slashAngle ?? 0);
     const cosAng = Math.cos(slashAng);
-    if (!isThrust && segs && Math.abs(cosAng) > 0.25) {
-      const entrySide = cosAng < 0 ? 'R' : 'L';
+    if (!isThrust && segs && segs.length > 0) {
+      const lateralSide = Math.abs(cosAng) > 0.25 ? (cosAng < 0 ? 'R' : 'L') : null;
       const tiers = ['sode', 'do', 'kusazuri'];
       let bestCrossed = null;
       let closestTier = null;
@@ -2062,20 +2089,36 @@ export class CombatEngine {
       for (const tier of tiers) {
         const ptL = getPt(`${tier}L`);
         const ptR = getPt(`${tier}R`);
-        const entryId = `${tier}${entrySide}`;
-        const entryPt = entrySide === 'R' ? ptR : ptL;
         const evBand = evalBand(ptL, ptR);
-        const evEntry = evalZone(entryPt);
+        let entrySide = lateralSide;
+        let evEntry;
+        if (entrySide) {
+          evEntry = evalZone(entrySide === 'R' ? ptR : ptL);
+        } else {
+          const evL = evalZone(ptL);
+          const evR = evalZone(ptR);
+          if (evL.dist <= evR.dist) {
+            entrySide = 'L';
+            evEntry = evL;
+          } else {
+            entrySide = 'R';
+            evEntry = evR;
+          }
+        }
+        const entryId = `${tier}${entrySide}`;
         const bandNorm = evBand.dist / zoneRadius;
         const entryNorm = evEntry.dist / zoneRadius;
-        const alongT = Math.min(evBand.alongT, evEntry.alongT);
+        const minNorm = Math.min(bandNorm, entryNorm);
+        const alongT = (bandNorm <= 0.96 && entryNorm <= 0.96)
+          ? Math.min(evBand.alongT, evEntry.alongT)
+          : (entryNorm <= bandNorm ? evEntry.alongT : evBand.alongT);
 
-        if (!closestTier || bandNorm < closestTier.bandNorm) {
-          closestTier = { tier, entryId, bandNorm };
+        if (!closestTier || minNorm < closestTier.minNorm) {
+          closestTier = { tier, entryId, minNorm };
         }
-        if (bandNorm <= 1.05 || entryNorm <= 1.05) {
-          // Among tiers genuinely crossed by the slash, favor the FIRST tier the blade enters along the sweep
-          const score = Math.min(bandNorm, entryNorm) * 0.55 + alongT * 0.55;
+        if (bandNorm <= 0.96 || entryNorm <= 0.96) {
+          // Order crossed tiers strictly by FIRST contact along the blade's arc-length (tiny distance tie-breaker)
+          const score = alongT + minNorm * 0.08;
           if (!bestCrossed || score < bestCrossed.score) {
             bestCrossed = { tier, entryId, score };
           }
@@ -2087,11 +2130,11 @@ export class CombatEngine {
       if (entryPlate && entryPlate.hp > 0) {
         return { breached: false, zoneId: chosen.entryId };
       }
-      // Leading plate on this tier is already shattered — the cut slices cleanly into the exposed breach!
+      // First-entered plate is already shattered — the cut slices cleanly into the exposed breach!
       return { breached: true, zoneId: chosen.entryId };
     }
 
-    // Pure vertical cuts (|cos| <= 0.25) & direct point-thrusts (Tsuki): pick the exact crossed/aimed plate
+    // Direct point-thrusts (Tsuki): pick the exact aimed plate or exposed breach at the tap point
     let bestExposed = null;
     let bestArmored = null;
     let closestAnyArmored = null;
@@ -2111,17 +2154,14 @@ export class CombatEngine {
         if (!closestAnyArmored || norm < closestAnyArmored.norm) {
           closestAnyArmored = { id, norm };
         }
-        const entryTie = segs ? ev.alongT * 0.35 : 0;
-        const score = norm + entryTie;
-        if (!bestArmored || score < bestArmored.score) {
-          bestArmored = { id, norm, score };
+        if (!bestArmored || norm < bestArmored.norm) {
+          bestArmored = { id, norm };
         }
       }
     }
 
-    const exposeLimit = isThrust ? 1.20 : 0.96;
-    if (bestExposed && bestExposed.norm <= exposeLimit) {
-      if (!closestAnyArmored || bestExposed.norm <= closestAnyArmored.norm + (isThrust ? 0.35 : 0.16)) {
+    if (bestExposed && bestExposed.norm <= 1.20) {
+      if (!closestAnyArmored || bestExposed.norm <= closestAnyArmored.norm + 0.35) {
         return { breached: true, zoneId: bestExposed.id };
       }
     }
