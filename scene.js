@@ -2366,7 +2366,7 @@ function createGeometricOniTexture(seed = 1, isBoss = false) {
   return tex;
 }
 
-function buildOniFaceOverlay(seed = 1, isBoss = false) {
+function buildOniFaceOverlay(seed = 1, isBoss = false, armored = false) {
   const tex = createGeometricOniTexture(seed, isBoss);
 
   // Gently bowed 3D mask curvature (never looks like a flat pasted sticker)
@@ -2380,16 +2380,22 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
   }
   geo.computeVertexNormals();
 
+  const maskColor = armored
+    ? (isBoss ? 0xffcf6a : 0x9ef0ff)
+    : (isBoss ? 0xdcb4a4 : 0xb6c4da);
+
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    blending: armored ? THREE.AdditiveBlending : THREE.NormalBlending,
     uniforms: {
       uMaskTex: { value: tex },
       uTime: { value: 0.0 },
       uSeed: { value: ((seed & 1023) / 1023) * 10.0 },
-      uOpacity: { value: isBoss ? 0.21 : 0.18 },
-      uColor: { value: new THREE.Color(isBoss ? 0xdcb4a4 : 0xb6c4da) }
+      uOpacity: { value: armored ? (isBoss ? 0.62 : 0.54) : (isBoss ? 0.21 : 0.18) },
+      uColor: { value: new THREE.Color(maskColor) },
+      uArmored: { value: armored ? 1.0 : 0.0 }
     },
     vertexShader: `
       varying vec2 vUv;
@@ -2404,6 +2410,7 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
       uniform float uSeed;
       uniform float uOpacity;
       uniform vec3 uColor;
+      uniform float uArmored;
       varying vec2 vUv;
 
       float hash21(vec2 p) {
@@ -2424,31 +2431,37 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
       }
 
       void main() {
-        // Gentle rising smoke turbulence warping the geometric demon lines
+        // Gentle rising smoke turbulence warping the geometric demon lines (crisper in Shura armored mode!)
         float t = uTime * 0.65 + uSeed;
+        float warpAmp = mix(0.026, 0.013, uArmored);
         vec2 warp = vec2(
           vnoise(vUv * 3.8 + vec2(t * 0.4, -t * 0.7)) - 0.5,
           vnoise(vUv * 4.2 + vec2(-t * 0.35, -t * 0.9 + 5.1)) - 0.5
-        ) * 0.026;
+        ) * warpAmp;
         vec4 texel = texture2D(uMaskTex, vUv + warp);
         if (texel.a < 0.04) discard;
 
-        // Drifting smoke veil: faint enough to feel phantom-like, clear enough to catch when mist parts
+        // Drifting smoke veil: faint in normal modes, burning clearly beneath the horned kabuto in Shura mode
         float wisp = vnoise(vUv * 2.5 + vec2(uSeed, -uTime * 0.54)) * 0.65
                    + vnoise(vUv * 5.0 + vec2(-uTime * 0.28, -uTime * 0.84)) * 0.35;
-        float veil = 0.06 + 0.94 * smoothstep(0.20, 0.80, wisp);
+        float veilNormal = 0.06 + 0.94 * smoothstep(0.20, 0.80, wisp);
+        float veilShura = 0.48 + 0.52 * smoothstep(0.08, 0.70, wisp);
+        float veil = mix(veilNormal, veilShura, uArmored);
 
-        float alpha = texel.a * uOpacity * veil;
+        // In Shura mode, let the glaring Oni eye band burn slightly hotter white-gold/cyan!
+        float eyeBand = exp(-pow((vUv.y - 0.53) / 0.11, 2.0));
+        vec3 col = mix(uColor, mix(uColor, vec3(1.0, 0.98, 0.94), 0.55), uArmored * eyeBand * 0.75);
+        float alpha = texel.a * uOpacity * veil * (1.0 + uArmored * eyeBand * 0.35);
         if (alpha < 0.008) discard;
-        gl_FragColor = vec4(uColor, alpha);
+        gl_FragColor = vec4(col, min(0.95, alpha));
       }
     `
   });
 
   const mesh = new THREE.Mesh(geo, mat);
-  // Sit cleanly on the front surface of the head smoke (above the Chudan sword guard)
-  mesh.position.set(0, 1.56, 0.16);
-  mesh.renderOrder = 1;
+  // Sit cleanly on the front surface of the head smoke (right beneath the curved kabuto visor in Shura mode)
+  mesh.position.set(0, 1.56, armored ? 0.185 : 0.16);
+  mesh.renderOrder = armored ? 2 : 1;
   return { mesh, mat, tex };
 }
 
@@ -2475,6 +2488,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
+      varying float vWorldY;
       void main() {
         vLocalPos = position;
         vec3 pos = position;
@@ -2485,6 +2499,7 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
           pos += normal * (tremor + 0.0025) * uDamage;
         }
         vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+        vWorldY = worldPos.y;
         vNormalW = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - worldPos.xyz);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -2500,6 +2515,30 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
+      varying float vWorldY;
+
+      float hash31(vec3 p) {
+        return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+      }
+
+      float vnoise3(vec3 p) {
+        vec3 i = floor(p);
+        vec3 f = fract(p);
+        vec3 u = f * f * (3.0 - 2.0 * f);
+        float n000 = hash31(i + vec3(0,0,0));
+        float n100 = hash31(i + vec3(1,0,0));
+        float n010 = hash31(i + vec3(0,1,0));
+        float n110 = hash31(i + vec3(1,1,0));
+        float n001 = hash31(i + vec3(0,0,1));
+        float n101 = hash31(i + vec3(1,0,1));
+        float n011 = hash31(i + vec3(0,1,1));
+        float n111 = hash31(i + vec3(1,1,1));
+        return mix(
+          mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+          mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+          u.z
+        );
+      }
 
       vec3 hash33(vec3 p) {
         p = vec3(
@@ -2551,10 +2590,21 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
         float spec = pow(max(dot(N, H), 0.0), 34.0);
         float pulse = 0.88 + 0.12 * sin(uTime * 3.0 + uSeed + vLocalPos.y * 7.5);
 
-        // Deep lacquered obsidian body + crisp moonlight sheen + ethereal Stormlight rim emission
-        vec3 col = uBaseColor * (0.75 + 0.75 * diff);
+        // Subtle moving Stormlight energy texture inside intact plates:
+        // dual-layer drifting luminous aurora currents + delicate caustic light filaments + rising body wave
+        vec3 fp = vLocalPos * 7.2 + vec3(uSeed * 0.4, -uTime * 0.58, uTime * 0.22);
+        float flow1 = vnoise3(fp);
+        float flow2 = vnoise3(vLocalPos * 13.5 + vec3(-uTime * 0.34, -uTime * 0.96, uTime * 0.28) + flow1 * 1.45);
+        float caustic = pow(1.0 - abs(flow2 - 0.5) * 2.0, 4.2);
+        float mistSwirl = smoothstep(0.36, 0.84, flow1 * 0.55 + flow2 * 0.45);
+        float bodyWave = pow(0.5 + 0.5 * sin(vWorldY * 3.4 - uTime * 2.0 + flow1 * 1.6), 5.0);
+
+        // Deep lacquered obsidian body + crisp moonlight sheen + living Stormlight subsurface currents & rim
+        vec3 col = uBaseColor * (0.76 + 0.72 * diff);
         col += mix(uGlowColor, vec3(0.95, 0.98, 1.0), 0.55) * spec * 0.55;
-        col += uGlowColor * (0.14 + fresnel * 1.25) * pulse;
+        col += uGlowColor * (0.12 + fresnel * 1.24) * pulse;
+        col += uGlowColor * (mistSwirl * 0.20 + caustic * 0.42 + bodyWave * 0.24) * (0.78 + 0.45 * fresnel);
+        col += mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.6) * caustic * bodyWave * 0.28;
 
         // ALIVE Shardplate fracture network: jagged Voronoi clefts, physical alpha fissures & surging light currents!
         if (uDamage > 0.04) {
@@ -3110,11 +3160,13 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false,
   }
   body.add(smoke.points);
 
-  // Very faint generative geometric Oni / Hannya face emerging on the front of the head smoke
-  const oniMask = buildOniFaceOverlay(seed, isBoss);
+  // Generative geometric Oni / Hannya face emerging on the front of the head smoke (awakened & glowing in Shura mode!)
+  const oniMask = buildOniFaceOverlay(seed, isBoss, armored);
   if (isBoss) {
-    oniMask.mesh.scale.setScalar(1.14);
-    oniMask.mesh.position.set(0, 1.68, 0.18);
+    oniMask.mesh.scale.setScalar(armored ? 1.18 : 1.14);
+    oniMask.mesh.position.set(0, 1.68, armored ? 0.205 : 0.18);
+  } else if (armored) {
+    oniMask.mesh.scale.setScalar(1.06);
   }
   body.add(oniMask.mesh);
 
@@ -5498,21 +5550,24 @@ export class DuelScene {
       }
     }
 
-    // Gently track head smoke sway & subtly sharpen the faint geometric Oni visage during windup/strike
+    // Gently track head smoke sway & sharpen the Oni visage (awakened war-demon glare in Shura mode!)
     if (rig.oniMask) {
       const m = rig.oniMask.mesh;
       const mat = rig.oniMask.mat;
       const lean = rig.pose ? rig.pose.torsoLean : 0;
       const tYaw = rig.pose ? rig.pose.torsoYaw : 0;
       const baseY = rig.isBoss ? 1.68 : 1.56;
-      m.position.x = Math.sin(this.time * 1.2 + phaseOff) * 0.032;
+      const baseZ = rig.armored ? (rig.isBoss ? 0.205 : 0.185) : (rig.isBoss ? 0.18 : 0.16);
+      m.position.x = Math.sin(this.time * 1.2 + phaseOff) * (rig.armored ? 0.018 : 0.032);
       m.position.y = baseY + hover * 0.65 - Math.abs(lean) * 0.10;
-      m.position.z = (rig.isBoss ? 0.18 : 0.16) + lean * 0.62;
+      m.position.z = baseZ + lean * 0.62;
       m.rotation.y = tYaw * 0.45;
       mat.uniforms.uTime.value = this.time + phaseOff;
       const attacking = e.state === 'windup' || e.state === 'strike';
-      const baseOp = rig.isBoss ? (attacking ? 0.29 : 0.21) : (attacking ? 0.25 : 0.18);
-      const breath = 0.72 + 0.28 * Math.sin(this.time * 1.35 + phaseOff);
+      const baseOp = rig.armored
+        ? (rig.isBoss ? (attacking ? 0.86 : 0.64) : (attacking ? 0.78 : 0.56))
+        : (rig.isBoss ? (attacking ? 0.29 : 0.21) : (attacking ? 0.25 : 0.18));
+      const breath = (rig.armored ? 0.82 : 0.72) + (rig.armored ? 0.18 : 0.28) * Math.sin(this.time * (rig.armored ? 2.1 : 1.35) + phaseOff);
       const targetOp = baseOp * breath;
       mat.uniforms.uOpacity.value += (targetOp - mat.uniforms.uOpacity.value) * Math.min(1, dt * 7);
     }
