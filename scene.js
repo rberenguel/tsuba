@@ -2918,7 +2918,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'sodeL' : 'sodeR';
     // Pivot sits near torso crown/shoulder axis so kabuto + sode hover seamlessly as one sculpted upper-side assembly
-    makeZone(id, 0, 1.56, 0, [side * 0.22, -0.04, 0.10], side < 0 ? 0.3 : 1.9, (g, mat) => {
+    makeZone(id, 0, 1.56, 0, [side * 0.21, 0.04, 0.12], side < 0 ? 0.3 : 1.9, (g, mat) => {
       // A) Fluted Suji-kabuto half-dome
       const helm = new THREE.Mesh(createFlutedKabutoHalfGeo(side), mat);
       helm.position.set(0, 0.04, -0.01);
@@ -3067,7 +3067,7 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   // 5 & 6. Lower-Left / Lower-Right: Gracefully Flared Curved Kusazuri Waist Tassets (Front-Thigh + Outer-Hip Skirts)
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'kusazuriL' : 'kusazuriR';
-    makeZone(id, 0, 0.85, 0, [side * 0.18, -0.04, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
+    makeZone(id, 0, 0.85, 0, [side * 0.20, -0.07, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
       // Two distinct curved tasset aprons per side (front-thigh + outer-hip) with 4 overlapping flaring lames each
       const aprons = [
         { th0: side * 0.07, th1: side * 0.68 },
