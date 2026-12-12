@@ -428,15 +428,15 @@ export class DuelInput {
       const dist = Math.hypot(dx, dy);
 
       // Forgiving release flick (catches fast thumb flicks that finish before mid-drag threshold)
-      if (!this.footDashed && elapsed < 340 && dist >= 20) {
+      if (!this.footDashed && elapsed < 340 && dist >= 28) {
         const len = Math.max(1, dist);
         this.footLastDashTime = now;
         this.footLastTapTime = 0;
         this.cb.onDash?.(dx / len, -dy / len);
-      } else if (e.type !== 'pointercancel' && !this.footDashed && elapsed < 200 && dist <= 14 && this.footMaxDist <= 16) {
-        // Deliberate double-tap in the footwork pad = Waist-twist Pivot onto the other rival in 2v1
-        // (prevents accidental single-tap / thumb-rest focus jumps!)
-        if (now - this.footLastTapTime <= 320) {
+      } else if (!this.footDashed && elapsed < 280 && dist <= 26 && this.footMaxDist <= 28) {
+        // Forgiving double-tap in the footwork pad = Waist-twist Pivot onto the other rival in 2v1
+        // Measures gap from tap-1 release to tap-2 touch-down (up to 440ms) so thumb taps feel effortless!
+        if (this.footLastTapTime > 0 && (this.footStartTime - this.footLastTapTime) <= 440) {
           this.footLastTapTime = 0;
           this.cb.onPivot?.();
         } else {

@@ -639,9 +639,10 @@ export class CombatEngine {
     const eLerp = Math.min(1, endless / 12);
     const bossBoost = this.enemy?.isBoss ? 0.06 : 0;
     const isDuoFight = this._aliveEnemies().length > 1;
+    const isPlatedDuo = isDuoFight && (this.armorMode || this._aliveEnemies().some((en) => Boolean(en.armor)));
 
     const duoWindup = 1.22 - eLerp * 0.16;
-    const duoAggro = 0.72 + eLerp * 0.16;
+    const duoAggro = (0.72 + eLerp * 0.16) * (isPlatedDuo ? 0.90 : 1.0);
     const duoBlock = 0.62 + eLerp * 0.18;
     const duoFeint = 0.40 + eLerp * 0.28;
     const duoCombo = 0.45 + eLerp * 0.27;
@@ -659,7 +660,7 @@ export class CombatEngine {
       damageScale: (1.0 + Math.min(1.25, endless * 0.065)) * spec.damageMult,
       recoveryScale: Math.max(0.55, (1.0 - endless * 0.02) * spec.recoveryMult),
       globalCooldown: (isDuoFight
-        ? Math.max(0.42, 0.72 - endless * 0.024)
+        ? Math.max(0.42, 0.72 - endless * 0.024) * (isPlatedDuo ? 1.24 : 1.0)
         : Math.max(0.26, 0.40 - endless * 0.012)) * spec.cooldownMult
     };
   }
@@ -2386,6 +2387,27 @@ export class CombatEngine {
           const kbD = Math.hypot(kbDx, kbDz) || 1;
           e.vx = (kbDx / kbD) * 1.9;
           e.vz = (kbDz / kbD) * 1.9;
+
+          // Shatter shockwave in 2v1: spirit-light burst briefly jolts nearby partners & opens a follow-up beat!
+          for (const other of this.enemies) {
+            if (other === e || other.state === 'defeated') continue;
+            const sdx = other.x - e.x;
+            const sdz = other.z - e.z;
+            const sd = Math.hypot(sdx, sdz) || 1;
+            if (sd <= 5.5 || this._distTo(other) <= 4.8) {
+              other.state = 'stagger';
+              other.stateDur = 0.56;
+              other.stateTimer = 0.56;
+              other.stateT = 0;
+              other.currentAttack = null;
+              other.attackResolved = true;
+              other.comboLeft = 0;
+              other.vx = (sdx / sd) * 1.65;
+              other.vz = (sdz / sd) * 1.65;
+              this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.62);
+            }
+          }
+
           p.stamina = Math.min(this._breathCap(), p.stamina + 8);
           this.hitStop = 0.068;
           this.cameraShake = 0.58;
