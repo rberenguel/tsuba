@@ -168,6 +168,9 @@ export const DIFFICULTY_LEVELS = {
     clashRatioAdd: 0,
     interruptWindow: 0.36,
     bossVitalBonus: 0,
+    bossArmorMinWave: 10,
+    bossArmorHp: 2,
+    bossArmorReknit: false,
     vetWave: 16,
     vetBaseChance: 0.06
   },
@@ -194,6 +197,9 @@ export const DIFFICULTY_LEVELS = {
     clashRatioAdd: 0.06,
     interruptWindow: 0.26,
     bossVitalBonus: 1,
+    bossArmorMinWave: 5,
+    bossArmorHp: 2,
+    bossArmorReknit: true,
     vetWave: 8,
     vetBaseChance: 0.24
   },
@@ -220,6 +226,9 @@ export const DIFFICULTY_LEVELS = {
     clashRatioAdd: 0.12,
     interruptWindow: 0.18,
     bossVitalBonus: 2,
+    bossArmorMinWave: 5,
+    bossArmorHp: 3,
+    bossArmorReknit: true,
     vetWave: 3,
     vetBaseChance: 0.38
   },
@@ -247,6 +256,9 @@ export const DIFFICULTY_LEVELS = {
     clashRatioAdd: 0.07,
     interruptWindow: 0.24,
     bossVitalBonus: 1,
+    bossArmorMinWave: 1,
+    bossArmorHp: 3,
+    bossArmorReknit: true,
     vetWave: 6,
     vetBaseChance: 0.28
   }
@@ -817,10 +829,15 @@ export class CombatEngine {
       const vetChance = Math.min(0.55, spec.vetBaseChance + (this.wave - spec.vetWave) * 0.05);
       if (Math.random() < vetChance) maxVitals = 2;
     }
-    // Shura (Luminous Armor) mode: every rival spawns in complete unbroken 6-piece left/right floating ō-yoroi
+    // Luminous ō-yoroi armor:
+    // - Shura mode: every rival spawns in full 6-piece floating ō-yoroi (including 2v1)
+    // - Ronin / Master / Kensei: strictly 1v1 bosses at or above bossArmorMinWave (never in 2v1!)
+    const isArmoredSoloBoss = Boolean(bossSpec && !isDuo && spec.bossArmorMinWave && this.wave >= spec.bossArmorMinWave);
     let armor = null;
-    if (spec.armored) {
-      const plateMaxHp = (bossSpec || maxVitals >= 2) ? 3 : 2;
+    if (spec.armored || isArmoredSoloBoss) {
+      const plateMaxHp = bossSpec
+        ? (spec.bossArmorHp || 3)
+        : (maxVitals >= 2 ? 3 : 2);
       armor = {};
       for (const z of ARMOR_ZONES) {
         armor[z] = { hp: plateMaxHp, maxHp: plateMaxHp };
@@ -2331,10 +2348,10 @@ export class CombatEngine {
       e.vx = fwdX * kb;
       e.vz = fwdZ * kb;
 
-      // On Shura Bosses, breaking a vital re-knits the breached armor plate to cracked (2 HP) in a surge of spirit light!
-      if (e.isBoss && e.armor && breachedArmorZone && e.armor[breachedArmorZone]) {
+      // On Master / Kensei / Shura 1v1 bosses, breaking a vital re-knits the breached plate to cracked HP in a surge of spirit light!
+      if (e.isBoss && e.armor && this._diffSpec().bossArmorReknit && breachedArmorZone && e.armor[breachedArmorZone]) {
         const bp = e.armor[breachedArmorZone];
-        bp.hp = Math.min(bp.maxHp, 2);
+        bp.hp = Math.max(1, bp.maxHp - 1);
       }
 
       p.bladeBlood = Math.min(1, p.bladeBlood + 0.45);
