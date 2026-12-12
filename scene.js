@@ -2408,10 +2408,10 @@ function buildOniFaceOverlay(seed = 1, isBoss = false) {
   return { mesh, mat, tex };
 }
 
-// --- FLOATING LUMINOUS Ō-YOROI SHARDPLATE (Shura Mode: 6 Left/Right Breakable Zones) ---
+// --- FLOATING LUMINOUS Ō-YOROI SHARDPLATE (Shura Mode: 6 Left/Right Sculpted 3D Zones) ---
 function createYoroiPlateMaterial(isBoss = false, seed = 1) {
-  const baseCol = isBoss ? new THREE.Color(0x280d12) : new THREE.Color(0x0c1324);
-  const glowCol = isBoss ? new THREE.Color(0xffc95e) : new THREE.Color(0x74e8ff);
+  const baseCol = isBoss ? new THREE.Color(0x2a0c12) : new THREE.Color(0x0b1326);
+  const glowCol = isBoss ? new THREE.Color(0xffc85c) : new THREE.Color(0x6ee4ff);
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: true,
@@ -2471,46 +2471,281 @@ function createYoroiPlateMaterial(isBoss = false, seed = 1) {
 
       void main() {
         vec3 N = normalize(vNormalW);
+        if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(vViewDir);
-        float ndv = abs(dot(N, V));
-        float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.9);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 2.25);
 
-        // Authentic horizontal samurai lamellar (kozane / odoshi) luminous ribbing
-        float band = abs(fract(vLocalPos.y * 20.0) - 0.5);
-        float ribLine = 1.0 - smoothstep(0.0, 0.09, band);
-        float pulse = 0.86 + 0.14 * sin(uTime * 3.2 + uSeed + vLocalPos.y * 8.0);
+        // Directional moonlit lacquer shading so curved 3D contours & fluted ridges sculpt cleanly
+        vec3 L = normalize(vec3(0.35, 0.78, 0.52));
+        vec3 H = normalize(L + V);
+        float diff = 0.35 + 0.65 * max(dot(N, L), 0.0);
+        float spec = pow(max(dot(N, H), 0.0), 34.0);
+        float pulse = 0.88 + 0.12 * sin(uTime * 3.0 + uSeed + vLocalPos.y * 7.5);
 
-        // Luminous lacquer body + strong Stormlight rim & subtle inner luminescence
-        vec3 col = uBaseColor * (0.85 + 0.45 * ndv);
-        col += uGlowColor * (0.20 + fresnel * 1.18 + ribLine * 0.24) * pulse;
+        // Deep lacquered obsidian body + crisp moonlight sheen + ethereal Stormlight rim emission
+        vec3 col = uBaseColor * (0.75 + 0.75 * diff);
+        col += mix(uGlowColor, vec3(0.95, 0.98, 1.0), 0.55) * spec * 0.55;
+        col += uGlowColor * (0.14 + fresnel * 1.25) * pulse;
 
         // Procedural glowing Shardplate fracture web when damaged (leaking spirit light!)
         if (uDamage > 0.04) {
-          vec3 p = vLocalPos * 15.0 + vec3(uSeed, uSeed * 1.3, -uSeed * 0.7);
+          vec3 p = vLocalPos * 16.0 + vec3(uSeed, uSeed * 1.3, -uSeed * 0.7);
           float c1 = abs(vnoise3(p) - 0.5);
-          float c2 = abs(vnoise3(p * 2.15 + 4.3) - 0.5);
-          float w1 = mix(0.025, 0.088, uDamage);
-          float w2 = mix(0.018, 0.068, uDamage);
+          float c2 = abs(vnoise3(p * 2.25 + 4.3) - 0.5);
+          float w1 = mix(0.024, 0.085, uDamage);
+          float w2 = mix(0.016, 0.064, uDamage);
           float crackA = 1.0 - smoothstep(0.0, w1, c1);
-          float crackB = (1.0 - smoothstep(0.0, w2, c2)) * smoothstep(0.35, 0.9, uDamage);
+          float crackB = (1.0 - smoothstep(0.0, w2, c2)) * smoothstep(0.32, 0.9, uDamage);
           float crack = max(crackA, crackB * 0.85);
           float crackPulse = 0.82 + 0.28 * sin(uTime * 9.5 + uSeed);
-          vec3 coreWhite = mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.72);
-          col += coreWhite * crack * (1.25 + uDamage * 1.55) * crackPulse;
-          // Damaged plate hums brighter along its entire rim as Stormlight bleeds out
-          col += uGlowColor * fresnel * uDamage * 0.65 * crackPulse;
+          vec3 coreWhite = mix(uGlowColor, vec3(1.0, 0.99, 0.96), 0.74);
+          col += coreWhite * crack * (1.30 + uDamage * 1.60) * crackPulse;
+          col += uGlowColor * fresnel * uDamage * 0.70 * crackPulse;
         }
 
         // Sharp incandescent impact flash
         if (uHitFlash > 0.01) {
-          col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.85);
+          col = mix(col, vec3(1.0, 0.99, 0.96), uHitFlash * 0.86);
         }
 
-        float alpha = clamp(0.76 + fresnel * 0.22 + uDamage * 0.10 + uHitFlash * 0.20, 0.0, 0.96);
+        float alpha = clamp(0.80 + fresnel * 0.18 + uDamage * 0.08 + uHitFlash * 0.18, 0.0, 0.97);
         gl_FragColor = vec4(col, alpha);
       }
     `
   });
+}
+
+// Parametric double-walled curved 3D samurai armor shell (smooth elliptical contour, real bevel thickness, zero boxy slabs!)
+function createCurvedArmorShell({
+  rTop = 0.22,
+  rBot = 0.20,
+  yTop = 0.15,
+  yBot = -0.15,
+  thetaStart = 0.06,
+  thetaEnd = 1.35,
+  zScale = 0.80,
+  thickness = 0.014,
+  bulge = 0.0,
+  flareBot = 0.0,
+  curvePitch = 0.0,
+  fluteCount = 0,
+  fluteAmp = 0.0,
+  taperEnds = 0.0,
+  segsU = 12,
+  segsV = 6
+}) {
+  const pos = [];
+  const idx = [];
+  const cols = segsU + 1;
+  const rows = segsV + 1;
+
+  const evalPt = (u, v, isInner) => {
+    const th = thetaStart + (thetaEnd - thetaStart) * u;
+    const endTaper = taperEnds > 0 ? (1 - taperEnds * Math.pow(Math.abs(u * 2 - 1), 2.2)) : 1;
+    const yMid = (yTop + yBot) * 0.5;
+    const halfH = (yTop - yBot) * 0.5 * endTaper;
+    const y = (yMid + halfH) - (halfH * 2) * v;
+
+    let r = rTop + (rBot - rTop) * v;
+    r += Math.sin(v * Math.PI) * bulge;
+    r += v * v * flareBot;
+    if (fluteCount > 0 && fluteAmp > 0) {
+      r += Math.abs(Math.sin(u * Math.PI * fluteCount)) * fluteAmp * (1 - v * 0.25);
+    }
+    const rUse = isInner ? Math.max(0.01, r - thickness) : r;
+    const x = Math.sin(th) * rUse;
+    const z = Math.cos(th) * rUse * zScale + Math.sin(v * Math.PI) * curvePitch;
+    return [x, y, z];
+  };
+
+  // Outer surface vertices [0 .. rows*cols - 1]
+  for (let iv = 0; iv < rows; iv++) {
+    const v = iv / segsV;
+    for (let iu = 0; iu < cols; iu++) {
+      const u = iu / segsU;
+      const p = evalPt(u, v, false);
+      pos.push(p[0], p[1], p[2]);
+    }
+  }
+  const innerOff = rows * cols;
+  // Inner surface vertices [innerOff .. 2*rows*cols - 1]
+  for (let iv = 0; iv < rows; iv++) {
+    const v = iv / segsV;
+    for (let iu = 0; iu < cols; iu++) {
+      const u = iu / segsU;
+      const p = evalPt(u, v, true);
+      pos.push(p[0], p[1], p[2]);
+    }
+  }
+
+  const flip = thetaEnd < thetaStart;
+  const pushQuad = (a, b, c, d, rev = false) => {
+    if (rev === flip) {
+      idx.push(a, c, b, b, c, d);
+    } else {
+      idx.push(a, b, c, b, d, c);
+    }
+  };
+
+  // Outer & inner faces
+  for (let iv = 0; iv < segsV; iv++) {
+    for (let iu = 0; iu < segsU; iu++) {
+      const a = iv * cols + iu;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      pushQuad(a, b, c, d, false);
+      pushQuad(innerOff + a, innerOff + b, innerOff + c, innerOff + d, true);
+    }
+  }
+  // Top & bottom rim caps
+  for (let iu = 0; iu < segsU; iu++) {
+    const t0 = iu;
+    const t1 = iu + 1;
+    pushQuad(t0, t1, innerOff + t0, innerOff + t1, true);
+    const b0 = segsV * cols + iu;
+    const b1 = b0 + 1;
+    pushQuad(b0, b1, innerOff + b0, innerOff + b1, false);
+  }
+  // Left & right vertical rim caps
+  for (let iv = 0; iv < segsV; iv++) {
+    const l0 = iv * cols;
+    const l1 = (iv + 1) * cols;
+    pushQuad(l0, l1, innerOff + l0, innerOff + l1, false);
+    const r0 = iv * cols + segsU;
+    const r1 = (iv + 1) * cols + segsU;
+    pushQuad(r0, r1, innerOff + r0, innerOff + r1, true);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted fluted Suji-kabuto half-dome (real curved multi-plate samurai helmet bowl)
+function createFlutedKabutoHalfGeo(side) {
+  const segsU = 14;
+  const segsV = 10;
+  const cols = segsU + 1;
+  const rows = segsV + 1;
+  const pos = [];
+  const idx = [];
+
+  const th0 = side * 0.04;
+  const th1 = side * (Math.PI * 0.96);
+  const phi0 = 0.06;
+  const phi1 = Math.PI * 0.54;
+
+  const evalHelm = (u, v, inner) => {
+    const th = th0 + (th1 - th0) * u;
+    const phi = phi0 + (phi1 - phi0) * v;
+    const flute = Math.pow(Math.abs(Math.sin(u * Math.PI * 5.0)), 1.6) * 0.0085 * Math.sin(phi);
+    const brimFlare = Math.pow(v, 3.2) * 0.020;
+    const rx = 0.168 + flute + brimFlare - (inner ? 0.012 : 0);
+    const ry = 0.158 + flute * 0.4 - (inner ? 0.012 : 0);
+    const rz = 0.186 + flute + brimFlare - (inner ? 0.012 : 0);
+    const sp = Math.sin(phi);
+    const cp = Math.cos(phi);
+    return [
+      Math.sin(th) * sp * rx,
+      cp * ry,
+      Math.cos(th) * sp * rz
+    ];
+  };
+
+  for (let iv = 0; iv < rows; iv++) {
+    const v = iv / segsV;
+    for (let iu = 0; iu < cols; iu++) {
+      const p = evalHelm(iu / segsU, v, false);
+      pos.push(p[0], p[1], p[2]);
+    }
+  }
+  const innerOff = rows * cols;
+  for (let iv = 0; iv < rows; iv++) {
+    const v = iv / segsV;
+    for (let iu = 0; iu < cols; iu++) {
+      const p = evalHelm(iu / segsU, v, true);
+      pos.push(p[0], p[1], p[2]);
+    }
+  }
+
+  const flip = side < 0;
+  const pushQuad = (a, b, c, d, rev = false) => {
+    if (rev === flip) idx.push(a, c, b, b, c, d);
+    else idx.push(a, b, c, b, d, c);
+  };
+  for (let iv = 0; iv < segsV; iv++) {
+    for (let iu = 0; iu < segsU; iu++) {
+      const a = iv * cols + iu;
+      pushQuad(a, a + 1, a + cols, a + cols + 1, false);
+      pushQuad(innerOff + a, innerOff + a + 1, innerOff + a + cols, innerOff + a + cols + 1, true);
+    }
+  }
+  // Rim cap along bottom brim & medial seam
+  for (let iu = 0; iu < segsU; iu++) {
+    const b0 = segsV * cols + iu;
+    pushQuad(b0, b0 + 1, innerOff + b0, innerOff + b0 + 1, false);
+  }
+  for (let iv = 0; iv < segsV; iv++) {
+    const m0 = iv * cols;
+    pushQuad(m0, m0 + cols, innerOff + m0, innerOff + m0 + cols, false);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted 3D diamond-ridge Kuwagata samurai crescent horn (sweeps smoothly out, up, and gracefully forward)
+function createSweptKuwagataHornGeo(side) {
+  const segs = 14;
+  const pos = [];
+  const idx = [];
+  // Spine control points in helmet-brow space
+  const p0 = new THREE.Vector3(side * 0.012, 0.0, 0.0);
+  const p1 = new THREE.Vector3(side * 0.095, 0.035, 0.025);
+  const p2 = new THREE.Vector3(side * 0.195, 0.145, 0.038);
+  const p3 = new THREE.Vector3(side * 0.165, 0.275, 0.015);
+  const curve = new THREE.CubicBezierCurve3(p0, p1, p2, p3);
+
+  const up = new THREE.Vector3(0, 0, 1);
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const c = curve.getPoint(t);
+    const tang = curve.getTangent(t).normalize();
+    const binorm = new THREE.Vector3().crossVectors(tang, up).normalize();
+    const norm = new THREE.Vector3().crossVectors(binorm, tang).normalize();
+
+    // Swept flat-blade width tapers elegantly from broad flared crescent to razor tip
+    const width = (0.024 + Math.sin(t * Math.PI * 0.85) * 0.022) * Math.pow(1 - t, 0.65);
+    const thick = (0.0085 + (1 - t) * 0.005) * (1 - t * 0.72);
+
+    // 4-point diamond cross-section: outer edge, front ridge, inner edge, back ridge
+    const v0 = c.clone().addScaledVector(binorm, width);
+    const v1 = c.clone().addScaledVector(norm, thick);
+    const v2 = c.clone().addScaledVector(binorm, -width);
+    const v3 = c.clone().addScaledVector(norm, -thick);
+    pos.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z, v3.x, v3.y, v3.z);
+  }
+
+  for (let i = 0; i < segs; i++) {
+    const a = i * 4;
+    const b = (i + 1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const k2 = (k + 1) % 4;
+      idx.push(a + k, b + k, a + k2, a + k2, b + k, b + k2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function buildFloatingYoroi(isBoss = false, seed = 1) {
@@ -2519,14 +2754,14 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
   root.scale.setScalar(sc);
 
   const plates = {};
-  const makeZone = (id, bx, by, bz, phase, buildFn) => {
+  const makeZone = (id, bx, by, bz, anchorOff, phase, buildFn) => {
     const mat = createYoroiPlateMaterial(isBoss, seed + phase * 17);
     const group = new THREE.Group();
     group.position.set(bx, by, bz);
     buildFn(group, mat);
-    // World-space center anchor for exact 2D screen hit projection
+    // Exact world-space visual center anchor for 2D screen hit projection
     const anchor = new THREE.Object3D();
-    anchor.position.set(0, 0, 0.06);
+    anchor.position.set(anchorOff[0], anchorOff[1], anchorOff[2]);
     group.add(anchor);
     root.add(group);
     plates[id] = {
@@ -2544,93 +2779,187 @@ function buildFloatingYoroi(isBoss = false, seed = 1) {
     };
   };
 
-  // 1 & 2. Upper-Left / Upper-Right: Horned Kabuto Half + Sweeping Kuwagata Crescent + Boxy Sode Pauldron
+  // 1 & 2. Upper-Left / Upper-Right: Sculpted Fluted Suji-Kabuto Half + Swept Kuwagata Horn + Curved Ō-Sode Pauldron
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'sodeL' : 'sodeR';
-    makeZone(id, side * 0.24, 1.47, 0.03, side < 0 ? 0.3 : 1.9, (g, mat) => {
-      // Boxy 3-tier samurai Sode shoulder guard hovering off outer shoulder
-      for (let tier = 0; tier < 3; tier++) {
-        const w = 0.20 - tier * 0.012;
-        const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.072, 0.22 - tier * 0.014), mat);
-        slab.position.set(side * (0.09 + tier * 0.014), -0.02 - tier * 0.068, 0.01);
-        slab.rotation.z = -side * (0.28 + tier * 0.06);
-        slab.rotation.y = side * 0.14;
-        g.add(slab);
-      }
-
-      // Curved Kabuto half-bowl crowning upper-inner side
-      const helmGeo = new THREE.SphereGeometry(
-        0.165, 12, 8,
-        side < 0 ? Math.PI * 0.52 : -Math.PI * 0.48,
-        Math.PI * 0.96,
-        0.04,
-        Math.PI * 0.56
-      );
-      const helm = new THREE.Mesh(helmGeo, mat);
-      helm.position.set(-side * 0.22, 0.16, 0.0);
+    // Pivot sits near torso crown/shoulder axis so kabuto + sode hover seamlessly as one sculpted upper-side assembly
+    makeZone(id, 0, 1.56, 0, [side * 0.22, -0.04, 0.10], side < 0 ? 0.3 : 1.9, (g, mat) => {
+      // A) Fluted Suji-kabuto half-dome
+      const helm = new THREE.Mesh(createFlutedKabutoHalfGeo(side), mat);
+      helm.position.set(0, 0.04, -0.01);
       g.add(helm);
 
-      // Flared Shikoro helmet neck-guard wing
-      const shikoro = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.17), mat);
-      shikoro.position.set(-side * 0.09, 0.10, -0.01);
-      shikoro.rotation.z = -side * 0.46;
-      g.add(shikoro);
+      // B) Forward-jutting curved Mabizashi brow visor
+      const visor = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.172, rBot: 0.205, yTop: 0.025, yBot: -0.022,
+          thetaStart: side * 0.04, thetaEnd: side * 0.68,
+          zScale: 1.08, thickness: 0.010, flareBot: 0.028, taperEnds: 0.35, segsU: 10, segsV: 4
+        }),
+        mat
+      );
+      visor.position.set(0, 0.04, 0.01);
+      g.add(visor);
 
-      // Sweeping samurai Kuwagata crescent horn rising from brow (iconic silhouette!)
-      const hornShape = new THREE.Shape();
-      hornShape.moveTo(0, 0);
-      hornShape.quadraticCurveTo(0.08 * side, 0.09, 0.145 * side, 0.24);
-      hornShape.quadraticCurveTo(0.09 * side, 0.19, 0.042 * side, 0.04);
-      hornShape.closePath();
-      const hornGeo = new THREE.ExtrudeGeometry(hornShape, { depth: 0.014, bevelEnabled: false });
-      const horn = new THREE.Mesh(hornGeo, mat);
-      horn.position.set(-side * 0.20, 0.23, 0.125);
-      horn.rotation.x = -0.22;
+      // C) Curled Fukigaeshi temple wing flaring cleanly beside the cheek
+      const earWing = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.19, rBot: 0.215, yTop: 0.01, yBot: -0.075,
+          thetaStart: side * 0.62, thetaEnd: side * 1.18,
+          zScale: 0.96, thickness: 0.010, flareBot: 0.032, bulge: 0.012, taperEnds: 0.25, segsU: 8, segsV: 4
+        }),
+        mat
+      );
+      earWing.position.set(0, 0.02, -0.01);
+      g.add(earWing);
+
+      // D) 3 overlapping curved Shikoro neck-guard lames fanning gracefully behind the jaw
+      for (let tier = 0; tier < 3; tier++) {
+        const shikoro = new THREE.Mesh(
+          createCurvedArmorShell({
+            rTop: 0.178 + tier * 0.020,
+            rBot: 0.204 + tier * 0.024,
+            yTop: 0.01 - tier * 0.046,
+            yBot: -0.042 - tier * 0.046,
+            thetaStart: side * 0.95,
+            thetaEnd: side * (Math.PI * 0.95),
+            zScale: 0.98,
+            thickness: 0.010,
+            flareBot: 0.014,
+            segsU: 10,
+            segsV: 3
+          }),
+          mat
+        );
+        shikoro.position.set(0, 0.01, -0.01);
+        g.add(shikoro);
+      }
+
+      // E) Sculpted 3D diamond-section sweeping Kuwagata crescent horn
+      const horn = new THREE.Mesh(createSweptKuwagataHornGeo(side), mat);
+      horn.position.set(0, 0.095, 0.175);
+      horn.rotation.x = -0.18;
       g.add(horn);
+
+      // F) Curved 5-lame Ō-Sode samurai shoulder pauldron wrapping around the outer deltoid (zero blocky boxes!)
+      const sodeGroup = new THREE.Group();
+      sodeGroup.position.set(side * 0.23, -0.14, 0.0);
+      sodeGroup.rotation.z = -side * 0.16;
+      // Curved top Kanmuri-ita shoulder arch cap
+      const cap = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.115, rBot: 0.155, yTop: 0.055, yBot: -0.005,
+          thetaStart: side * 0.55, thetaEnd: side * 2.48,
+          zScale: 0.96, thickness: 0.012, bulge: 0.016, taperEnds: 0.20, segsU: 10, segsV: 4
+        }),
+        mat
+      );
+      sodeGroup.add(cap);
+      // 4 overlapping curved hanging shoulder lames cascading gracefully downward
+      for (let tier = 0; tier < 4; tier++) {
+        const lame = new THREE.Mesh(
+          createCurvedArmorShell({
+            rTop: 0.148 + tier * 0.007,
+            rBot: 0.164 + tier * 0.008,
+            yTop: -0.004 - tier * 0.052,
+            yBot: -0.064 - tier * 0.052,
+            thetaStart: side * 0.62,
+            thetaEnd: side * 2.42,
+            zScale: 0.94,
+            thickness: 0.011,
+            flareBot: 0.010,
+            taperEnds: 0.10,
+            segsU: 10,
+            segsV: 3
+          }),
+          mat
+        );
+        sodeGroup.add(lame);
+      }
+      g.add(sodeGroup);
     });
   }
 
-  // 3 & 4. Mid-Left / Mid-Right: Layered Dō Chest Cuirass Halves
+  // 3 & 4. Mid-Left / Mid-Right: Anatomically Contoured Okegawa-Dō Breastplate Halves + Overlapping Waist Lames
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'doL' : 'doR';
-    makeZone(id, side * 0.155, 1.18, 0.06, side < 0 ? 3.1 : 4.7, (g, mat) => {
-      // Curved front-side chest plate half with crisp vertical sternum gap
-      const startAng = side < 0 ? -Math.PI * 0.48 : 0.05;
-      const cuirass = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.225, 0.205, 0.34, 10, 1, true, startAng, Math.PI * 0.43),
+    makeZone(id, 0, 1.18, 0, [side * 0.15, 0.0, 0.17], side < 0 ? 3.1 : 4.7, (g, mat) => {
+      // Sculpted upper-chest collar rim (Muna-ita)
+      const collar = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.225, rBot: 0.244, yTop: 0.205, yBot: 0.150,
+          thetaStart: side * 0.05, thetaEnd: side * 1.15,
+          zScale: 0.78, thickness: 0.015, bulge: 0.008, taperEnds: 0.24, segsU: 12, segsV: 3
+        }),
         mat
       );
-      cuirass.position.set(-side * 0.13, 0.0, -0.03);
+      g.add(collar);
+
+      // Anatomically contoured pectoral Dō cuirass half (subtle chest swell + crisp waist taper)
+      const cuirass = new THREE.Mesh(
+        createCurvedArmorShell({
+          rTop: 0.246, rBot: 0.222, yTop: 0.160, yBot: -0.035,
+          thetaStart: side * 0.045, thetaEnd: side * 1.56,
+          zScale: 0.77, thickness: 0.016, bulge: 0.022, fluteCount: 3, fluteAmp: 0.004, segsU: 14, segsV: 6
+        }),
+        mat
+      );
       g.add(cuirass);
 
-      // 3 crisp tiered horizontal kozane lamellar plates across front chest for unmistakable samurai armor look
+      // 3 overlapping curved horizontal Kozane lower-torso ribs cinching smoothly to the waist
       for (let r = 0; r < 3; r++) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.195 - r * 0.008, 0.082, 0.036), mat);
-        rib.position.set(side * 0.005, 0.105 - r * 0.098, 0.152 - r * 0.008);
-        rib.rotation.y = side * 0.28;
+        const rib = new THREE.Mesh(
+          createCurvedArmorShell({
+            rTop: 0.222 - r * 0.006,
+            rBot: 0.226 - r * 0.004,
+            yTop: -0.028 - r * 0.054,
+            yBot: -0.088 - r * 0.054,
+            thetaStart: side * 0.05,
+            thetaEnd: side * 1.58,
+            zScale: 0.77,
+            thickness: 0.013,
+            flareBot: 0.010,
+            segsU: 14,
+            segsV: 3
+          }),
+          mat
+        );
         g.add(rib);
       }
     });
   }
 
-  // 5 & 6. Lower-Left / Lower-Right: Flared Kusazuri Waist Tassets
+  // 5 & 6. Lower-Left / Lower-Right: Gracefully Flared Curved Kusazuri Waist Tassets (Front-Thigh + Outer-Hip Skirts)
   for (const side of [-1, 1]) {
     const id = side < 0 ? 'kusazuriL' : 'kusazuriR';
-    makeZone(id, side * 0.18, 0.82, 0.05, side < 0 ? 1.1 : 5.4, (g, mat) => {
-      // Front-angled flared tasset panel (3 lamellar tiers)
-      for (let r = 0; r < 3; r++) {
-        const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(0.20 + r * 0.015, 0.078, 0.032), mat);
-        frontPanel.position.set(0.0, 0.09 - r * 0.086, 0.125 + r * 0.024);
-        frontPanel.rotation.x = -0.22;
-        frontPanel.rotation.y = side * 0.26;
-        g.add(frontPanel);
-      }
-      // Flank hip tasset wing flaring outward
-      for (let r = 0; r < 2; r++) {
-        const sideWing = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.085, 0.21 + r * 0.02), mat);
-        sideWing.position.set(side * (0.115 + r * 0.022), 0.05 - r * 0.092, -0.01);
-        sideWing.rotation.z = side * 0.24;
-        g.add(sideWing);
+    makeZone(id, 0, 0.85, 0, [side * 0.18, -0.04, 0.16], side < 0 ? 1.1 : 5.4, (g, mat) => {
+      // Two distinct curved tasset aprons per side (front-thigh + outer-hip) with 4 overlapping flaring lames each
+      const aprons = [
+        { th0: side * 0.07, th1: side * 0.68 },
+        { th0: side * 0.78, th1: side * 1.46 }
+      ];
+      for (const ap of aprons) {
+        for (let tier = 0; tier < 4; tier++) {
+          const rBase = 0.228 + tier * 0.024;
+          const lame = new THREE.Mesh(
+            createCurvedArmorShell({
+              rTop: rBase,
+              rBot: rBase + 0.022,
+              yTop: 0.115 - tier * 0.064,
+              yBot: 0.045 - tier * 0.064,
+              thetaStart: ap.th0,
+              thetaEnd: ap.th1,
+              zScale: 0.80,
+              thickness: 0.012,
+              flareBot: 0.014,
+              taperEnds: 0.06,
+              segsU: 9,
+              segsV: 3
+            }),
+            mat
+          );
+          g.add(lame);
+        }
       }
     });
   }
