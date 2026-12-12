@@ -817,19 +817,13 @@ export class CombatEngine {
       const vetChance = Math.min(0.55, spec.vetBaseChance + (this.wave - spec.vetWave) * 0.05);
       if (Math.random() < vetChance) maxVitals = 2;
     }
-    // Shura (Luminous Armor) mode: 6 left/right floating luminous ō-yoroi plates
+    // Shura (Luminous Armor) mode: every rival spawns in complete unbroken 6-piece left/right floating ō-yoroi
     let armor = null;
     if (spec.armored) {
       const plateMaxHp = (bossSpec || maxVitals >= 2) ? 3 : 2;
       armor = {};
       for (const z of ARMOR_ZONES) {
         armor[z] = { hp: plateMaxHp, maxHp: plateMaxHp };
-      }
-      // Early Waves 1–2 non-boss Ronin occasionally leave 1 unarmored seam to reward reading their silhouette
-      if (!bossSpec && maxVitals === 1 && this.wave <= 2 && Math.random() < 0.35) {
-        const gaps = ['sodeL', 'sodeR', 'kusazuriL', 'kusazuriR'];
-        const openZone = gaps[Math.floor(Math.random() * gaps.length)];
-        armor[openZone].hp = 0;
       }
     }
 
