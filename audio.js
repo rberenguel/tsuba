@@ -22,6 +22,12 @@ const SAMPLE_FILES = {
     './sfx/glass-shatter-1.mp3',
     './sfx/glass-shatter-2.mp3'
   ],
+  vanishes: [
+    './sfx/vanish-1.mp3',
+    './sfx/vanish-2.mp3',
+    './sfx/vanish-3.mp3',
+    './sfx/vanish-4.mp3'
+  ],
   grunts: [
     './sfx/grunt-1.mp3',
     './sfx/grunt-2.mp3',
@@ -43,6 +49,7 @@ export class SoundEngine {
       armorHits: [],
       glassCracks: [],
       glassShatters: [],
+      vanishes: [],
       grunts: [],
       die: [],
       wind: []
@@ -216,16 +223,37 @@ export class SoundEngine {
     });
   }
 
-  playCut(heavy = false) {
+  // Phantom/smoke rival hit & lethal dissipation vanish whoosh (no human "ugh" for smoke enemies!)
+  playEnemyCut(isLethal = true, isVitalBreak = false) {
     if (!this._ready()) return;
-    // Real combat grunt sample (no synthetic white-noise hiss)
+    const pool = this.samples.vanishes;
+    if (!pool || !pool.length) return;
+    if (isLethal) {
+      const buf = this._pick(pool);
+      this._playBuffer(buf, { gain: 0.86, rate: 0.94 + Math.random() * 0.14 });
+    } else if (isVitalBreak) {
+      const shortPool = pool.length >= 3 ? pool.slice(0, 3) : pool;
+      this._playBuffer(this._pick(shortPool), { gain: 0.72, rate: 1.06 + Math.random() * 0.12 });
+    } else {
+      const shortPool = pool.length >= 3 ? pool.slice(0, 3) : pool;
+      this._playBuffer(this._pick(shortPool), { gain: 0.48, rate: 1.16 + Math.random() * 0.14 });
+    }
+  }
+
+  // Human wound grunt kept strictly for the player taking a non-fatal cut
+  playPlayerWound() {
+    if (!this._ready()) return;
     const grunt = this._pick(this.samples.grunts);
     if (grunt) {
       this._playBuffer(grunt, {
-        gain: heavy ? 0.66 : 0.42,
-        rate: heavy ? (0.86 + Math.random() * 0.14) : (0.98 + Math.random() * 0.14)
+        gain: 0.66,
+        rate: 0.88 + Math.random() * 0.14
       });
     }
+  }
+
+  playCut(heavy = false) {
+    this.playEnemyCut(Boolean(heavy), false);
   }
 
   playDeath() {

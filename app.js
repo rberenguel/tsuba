@@ -455,7 +455,7 @@ const combat = new CombatEngine({
     vibrate(18);
   },
   onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null, hitPoint = null, isPerfectCut = false) {
-    sound.playCut(isLethal || isBossVitalBreak);
+    sound.playEnemyCut(Boolean(isLethal), Boolean(isBossVitalBreak));
     const pt = hitPoint || scene.getClashPoint(combat);
     replayRecorder.recordEvent(combat, {
       type: 'cut',
@@ -548,7 +548,7 @@ const combat = new CombatEngine({
     if (fatal) {
       sound.playDeath();
     } else {
-      sound.playCut(true);
+      sound.playPlayerWound();
     }
     replayRecorder.recordEvent(combat, { type: 'playerHit', x, z, dirX, dirZ, fatal });
     scene.addBloodSplatter(x, z, dirX, dirZ, 0.95);
@@ -1232,7 +1232,7 @@ function loadReplayClip(clip) {
       scene.resetReplayStage(c);
     },
     onCut(ev) {
-      sound.playCut(ev.lethal || ev.vitalBreak);
+      sound.playEnemyCut(Boolean(ev.lethal), Boolean(ev.vitalBreak));
       const pt = { x: ev.ptX ?? ev.x, y: ev.ptY ?? 1.25, z: ev.ptZ ?? ev.z };
       scene.sparks.burst(pt, ev.lethal ? 32 : ev.vitalBreak ? 22 : 9, 'blood', { x: ev.dirX, z: ev.dirZ });
       scene.addBloodSplatter(ev.x, ev.z, ev.dirX, ev.dirZ, ev.lethal ? 1.25 : ev.vitalBreak ? 0.95 : 0.42);
@@ -1256,7 +1256,7 @@ function loadReplayClip(clip) {
     },
     onPlayerHit(ev) {
       if (ev.fatal) sound.playDeath();
-      else sound.playCut(true);
+      else sound.playPlayerWound();
       scene.addBloodSplatter(ev.x, ev.z, ev.dirX, ev.dirZ, 0.95);
     },
     onFlow() {

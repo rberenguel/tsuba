@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tsuba-0.9.3';
+const CACHE_NAME = 'tsuba-0.9.4';
 const ASSETS = [
   './',
   './index.html',
@@ -30,6 +30,10 @@ const ASSETS = [
   './sfx/glass-crack-3.mp3',
   './sfx/glass-shatter-1.mp3',
   './sfx/glass-shatter-2.mp3',
+  './sfx/vanish-1.mp3',
+  './sfx/vanish-2.mp3',
+  './sfx/vanish-3.mp3',
+  './sfx/vanish-4.mp3',
   './sfx/grunt-1.mp3',
   './sfx/grunt-2.mp3',
   './sfx/grunt-3.mp3',
